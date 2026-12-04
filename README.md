@@ -75,3 +75,9 @@ How it works: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Building and relea
 NiiX is free software under the GNU Affero General Public License version 3: you can use, study,
 change and share it, and anything you distribute built from it must stay free under the same
 terms. It comes with no warranty. The full text is in [`LICENSE`](LICENSE).
+
+
+<p align="center">
+Peace and Love : techniix / cuteLiLi / QuacK / decoi
+  </p>
+
