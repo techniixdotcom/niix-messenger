@@ -191,6 +191,13 @@ if want_flatpak; then
     fi
     mkdir -p "$PAGES_DIR"
     FLATPAK_REPO="$PAGES_DIR/repo"
+    if [ -f "$FLATPAK_REPO/config" ]; then
+        # The published repository comes back through git, which keeps no empty folders, and
+        # OSTree refuses to open a repository without these.
+        mkdir -p "$FLATPAK_REPO/objects" "$FLATPAK_REPO/refs/heads" "$FLATPAK_REPO/refs/remotes" \
+            "$FLATPAK_REPO/refs/mirrors" "$FLATPAK_REPO/tmp/cache" "$FLATPAK_REPO/state" \
+            "$FLATPAK_REPO/extensions"
+    fi
 
     step "Building the Flatpak $VERSION"
     flatpak --user remote-add --if-not-exists flathub "$FLATHUB_REPO"

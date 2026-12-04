@@ -1223,6 +1223,37 @@ release_state() {
   if [ "$pending" = 1 ]; then printf 'pending'; else printf 'ok'; fi
 }
 
+# Makes GitHub Pages serve the gh-pages branch, where the Flatpak repository is: turned on if
+# it is off, switched over if it serves something else, left alone if it already serves it.
+use_pages_branch() {
+  local current out
+  current="$(gh api "repos/$REPO/pages" --jq '"\(.source.branch // "") \(.source.path // "")"' 2>/dev/null || true)"
+  case "$current" in
+    "gh-pages /" | "gh-pages ") return 0 ;;
+  esac
+  if out="$(gh api -X POST "repos/$REPO/pages" -f "source[branch]=gh-pages" -f "source[path]=/" 2>&1)"; then
+    say "GitHub Pages turned on for the gh-pages branch."
+    return 0
+  fi
+  case "$out" in
+    *409* | *"already enabled"*)
+      # On already, for something else (the branch it serves is only readable sometimes).
+      if gh api -X PUT "repos/$REPO/pages" -f "source[branch]=gh-pages" -f "source[path]=/" >/dev/null 2>&1; then
+        if [ -n "${current// /}" ]; then
+          say "GitHub Pages now serves the gh-pages branch (it served $current before)."
+        else
+          say "GitHub Pages serves the gh-pages branch."
+        fi
+        return 0
+      fi
+      ;;
+  esac
+  printf '%s\n' "$out" >&2
+  die "Could not point GitHub Pages at the gh-pages branch." \
+    "Set it in the repository's settings: Pages, Deploy from a branch, gh-pages, / (root)." \
+    "Then publish again: the version is the same, and the parts already done are skipped or redone."
+}
+
 # Uploads the files of a release again, replacing what is there.
 reupload() {
   local tag="$1"
@@ -1259,10 +1290,7 @@ publish_release() {
     git -C "$pages" -c user.name=niix-release -c user.email=niix-release@users.noreply.github.com \
       -c commit.gpgsign=false commit --quiet -m "NiiX $VERSION"
     git -C "$pages" push --quiet --force origin "HEAD:gh-pages" || die "Could not publish the Flatpak repository."
-    if ! gh api "repos/$REPO/pages" >/dev/null 2>&1; then
-      gh api -X POST "repos/$REPO/pages" -f "source[branch]=gh-pages" -f "source[path]=/" >/dev/null ||
-        die "Could not turn on GitHub Pages. Turn it on for the gh-pages branch in the repository's settings."
-    fi
+    use_pages_branch
   fi
 
   if ! target_has_apk && [ "$PRERELEASE" = 0 ]; then
