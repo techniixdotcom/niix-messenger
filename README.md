@@ -67,7 +67,7 @@ How it works: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Building and relea
   <img src="screens/4.jpeg" width="180" alt="NiiX screenshot 4" />
   </p>
 <p align="center">
-  <img src="screens/5.png" width="180" alt="NiiX screenshot 5" />
+  <img src="screens/5.png" alt="NiiX screenshot 5" />
 </p>
 
 ## Licence
