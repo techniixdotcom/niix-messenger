@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/niix-core", "crates/niix-tor", "crates/niix-app", "crates/niix-linux", "crates/niix-ffi", "crates/niix-release"]
 
 [workspace.package]
-version = "2.0.1"
+version = "2.0.2"
 edition = "2024"
 rust-version = "1.92"
 license = "AGPL-3.0-only"
