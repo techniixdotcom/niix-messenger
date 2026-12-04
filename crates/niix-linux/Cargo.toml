@@ -1,0 +1,29 @@
+[package]
+name = "niix-linux"
+description = "NiiX for Linux: GTK 4 and libadwaita"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "niix"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+niix-app = { path = "../niix-app" }
+gtk = { package = "gtk4", version = "0.11", features = ["v4_12"] }
+adw = { package = "libadwaita", version = "0.9", features = ["v1_5"] }
+async-channel = "2"
+ashpd = { version = "0.14", default-features = false, features = ["tokio", "flatpak", "camera"] }
+futures-util = "0.3"
+gst = { package = "gstreamer", version = "0.25" }
+gst-app = { package = "gstreamer-app", version = "0.25" }
+oo7 = { version = "0.7", default-features = false, features = ["tokio", "native_crypto"] }
+tokio = { version = "1", features = ["rt", "sync"] }
+getrandom = "0.4.3"
+rqrr = { version = "0.11.0", default-features = false }
+ksni = { version = "0.3.7", default-features = false, features = ["tokio"] }

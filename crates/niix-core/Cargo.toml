@@ -1,0 +1,40 @@
+[package]
+name = "niix-core"
+description = "NiiX messenger core: storage, wire format and transport, shared by every platform"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+argon2 = "0.6.0"
+async-trait = "0.1.92"
+base64 = "0.23.1"
+chacha20poly1305 = "0.11.0"
+data-encoding = "2.11.1"
+ed25519-dalek = "3.0.0"
+futures-util = "0.3.34"
+getrandom = "0.4.3"
+hkdf = "0.13.0"
+hmac = "0.13.0"
+opus = "0.4.0"
+libsignal-protocol = { git = "https://github.com/signalapp/libsignal", tag = "v0.107.0", version = "0.1.0" }
+prost = "0.14.6"
+rand = "0.9"
+rusqlite = { version = "0.40", features = ["bundled-sqlcipher-vendored-openssl"] }
+sha2 = "0.11.1"
+sha3 = "0.12.0"
+subtle = "2.6.1"
+thiserror = "2.0.21"
+tokio = { version = "1.54.1", features = ["io-util", "sync", "rt", "macros", "time"] }
+zeroize = { version = "1.9.1", features = ["derive"] }
+qrcode = { version = "0.14.1", default-features = false }
+k256 = { version = "0.14.0", default-features = false, features = ["schnorr", "arithmetic"] }
+aes-gcm = "0.11.1"
+serde_json = "1.0.154"
+
+[dev-dependencies]
+tempfile = "3.27.0"

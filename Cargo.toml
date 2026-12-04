@@ -1,0 +1,28 @@
+[workspace]
+resolver = "3"
+members = ["crates/niix-core", "crates/niix-tor", "crates/niix-app", "crates/niix-linux", "crates/niix-ffi", "crates/niix-release"]
+
+[workspace.package]
+version = "2.0.1"
+edition = "2024"
+rust-version = "1.92"
+license = "AGPL-3.0-only"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+indexing_slicing = "deny"
+arithmetic_side_effects = "warn"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"
+overflow-checks = true

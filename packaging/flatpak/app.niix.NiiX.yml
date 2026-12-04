@@ -1,0 +1,76 @@
+app-id: app.niix.NiiX
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: niix
+default-branch: stable
+finish-args:
+  - --share=network
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  - --socket=pulseaudio
+  - --talk-name=org.kde.StatusNotifierWatcher
+build-options:
+  append-path: /usr/lib/sdk/rust-stable/bin
+modules:
+  # The Signal protocol's build compiles Protocol Buffers definitions, which takes protoc. It is
+  # built from source here and left out of the app.
+  - name: protoc
+    buildsystem: cmake-ninja
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -Dprotobuf_BUILD_TESTS=OFF
+      - -Dprotobuf_BUILD_LIBUPB=OFF
+      - -Dprotobuf_BUILD_SHARED_LIBS=OFF
+    cleanup:
+      - '*'
+    sources:
+      - type: git
+        url: https://github.com/protocolbuffers/protobuf.git
+        tag: v36.2
+        commit: 2c74169b34066ceb8ddb6b882fcb3fb32d737a55
+
+  - name: niix
+    buildsystem: simple
+    build-options:
+      # Cargo fetches the crates (each checked against Cargo.lock) while building.
+      build-args:
+        - --share=network
+      env:
+        CARGO_HOME: /run/build/niix/cargo
+        PROTOC: /app/bin/protoc
+    build-commands:
+      - cargo build --release --locked -p niix-linux
+      - install -Dm755 target/release/niix /app/bin/niix
+      - install -Dm644 packaging/flatpak/app.niix.NiiX.desktop /app/share/applications/app.niix.NiiX.desktop
+      - install -Dm644 packaging/flatpak/app.niix.NiiX.svg /app/share/icons/hicolor/scalable/apps/app.niix.NiiX.svg
+      - install -Dm644 packaging/flatpak/app.niix.NiiX-symbolic.svg /app/share/icons/hicolor/symbolic/apps/app.niix.NiiX-symbolic.svg
+      - install -Dm644 -t /app/share/fonts/jetbrains-mono android/app/src/main/res/font/*.ttf
+      - install -Dm644 licenses/JetBrainsMono-OFL.txt /app/share/licenses/app.niix.NiiX/JetBrainsMono-OFL.txt
+      - install -Dm644 LICENSE /app/share/licenses/app.niix.NiiX/LICENSE
+      - >-
+        sed -e "s/@VERSION@/$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)/"
+        -e "s/@DATE@/$(date -u +%Y-%m-%d)/"
+        -e "$(if [ -n "${NIIX_HOMEPAGE:-}" ]; then printf 's|@HOMEPAGE@|%s|' "$NIIX_HOMEPAGE"; else printf '/@HOMEPAGE@/d'; fi)"
+        packaging/flatpak/app.niix.NiiX.metainfo.xml > app.niix.NiiX.metainfo.xml
+      - install -Dm644 app.niix.NiiX.metainfo.xml /app/share/metainfo/app.niix.NiiX.metainfo.xml
+    sources:
+      - type: dir
+        path: ../..
+        # The Linux app reads the phone app's texts and fonts, so android/ comes along, without
+        # anything the Android build leaves there.
+        skip:
+          - target
+          - android/.gradle
+          - android/build
+          - android/app/build
+          - android/app/src/main/jniLibs
+          - android/app/src/main/java/uniffi
+          - android/local.properties
+          - .flatpak-builder
+          - .release
+          - dist

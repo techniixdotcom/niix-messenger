@@ -1,0 +1,37 @@
+[package]
+name = "niix-ffi"
+description = "NiiX core as a library for the Android app, through UniFFI"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib", "lib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bindgen.rs"
+required-features = ["cli"]
+
+[features]
+cli = ["uniffi/cli"]
+
+# The workspace forbids `unsafe`. This crate can't inherit that: the code UniFFI generates to
+# cross into Kotlin is unsafe by nature. Nothing hand-written here is, and the rest of the
+# workspace's rules are repeated below.
+[lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+indexing_slicing = "deny"
+
+[dependencies]
+niix-app = { path = "../niix-app" }
+uniffi = "0.32"
+thiserror = "2"
+tokio = { version = "1", features = ["sync"] }

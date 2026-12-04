@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>app.niix.NiiX</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>AGPL-3.0-only</project_license>
+  <name>NiiX</name>
+  <summary>Private messages and calls, device to device over Tor</summary>
+  <description>
+    <p>
+      NiiX sends messages, files, voice messages and calls straight from your device to the
+      other person's, over Tor, encrypted end to end with the Signal protocol. There is no
+      phone number, no account on a server, and no server at all.
+    </p>
+    <ul>
+      <li>One-to-one chats and groups</li>
+      <li>Pictures, files and voice messages</li>
+      <li>Voice calls</li>
+      <li>Disappearing messages</li>
+      <li>The same account on your phone and your computer</li>
+    </ul>
+  </description>
+  <url type="homepage">@HOMEPAGE@</url>
+  <url type="bugtracker">@HOMEPAGE@/issues</url>
+  <launchable type="desktop-id">app.niix.NiiX.desktop</launchable>
+  <developer id="app.niix">
+    <name>NiiX</name>
+  </developer>
+  <content_rating type="oars-1.1"/>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+    <control>touch</control>
+  </supports>
+  <requires>
+    <display_length compare="ge">360</display_length>
+  </requires>
+  <releases>
+    <release version="@VERSION@" date="@DATE@"/>
+  </releases>
+</component>

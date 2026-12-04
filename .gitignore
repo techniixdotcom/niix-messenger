@@ -1,0 +1,10 @@
+/target
+/dist
+/.release
+/.flatpak-builder
+/flathub
+*.jks
+*.keystore
+*.key
+*.p12
+build.log

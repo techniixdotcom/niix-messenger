@@ -1,0 +1,40 @@
+[versions]
+agp = "8.13.2"
+# Kotlin follows what the Android Gradle Plugin supports: AGP 8.13.2 does not declare support for
+# Kotlin 2.3 or later.
+kotlin = "2.2.21"
+coroutines = "1.11.0"
+# core 1.18 and later need compileSdk 36.1, past what AGP 8.13.2 builds against; 1.17.0 is the
+# newest that builds with compileSdk 36. The same holds the other AndroidX libraries at the
+# releases that depend on core 1.17 at most.
+coreKtx = "1.17.0"
+appcompat = "1.7.1"
+activity = "1.10.1"
+lifecycle = "2.9.2"
+material = "1.13.0"
+recyclerview = "1.4.0"
+swiperefreshlayout = "1.2.0"
+drawerlayout = "1.2.0"
+exifinterface = "1.4.2"
+jna = "5.17.0"
+zxing = "3.5.4"
+zxingEmbedded = "4.3.0"
+
+[libraries]
+androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
+androidx-appcompat = { group = "androidx.appcompat", name = "appcompat", version.ref = "appcompat" }
+androidx-activity-ktx = { group = "androidx.activity", name = "activity-ktx", version.ref = "activity" }
+androidx-lifecycle-runtime-ktx = { group = "androidx.lifecycle", name = "lifecycle-runtime-ktx", version.ref = "lifecycle" }
+androidx-recyclerview = { group = "androidx.recyclerview", name = "recyclerview", version.ref = "recyclerview" }
+androidx-swiperefreshlayout = { group = "androidx.swiperefreshlayout", name = "swiperefreshlayout", version.ref = "swiperefreshlayout" }
+androidx-drawerlayout = { group = "androidx.drawerlayout", name = "drawerlayout", version.ref = "drawerlayout" }
+androidx-exifinterface = { group = "androidx.exifinterface", name = "exifinterface", version.ref = "exifinterface" }
+material = { group = "com.google.android.material", name = "material", version.ref = "material" }
+kotlinx-coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-android", version.ref = "coroutines" }
+jna = { group = "net.java.dev.jna", name = "jna", version.ref = "jna" }
+zxing-core = { group = "com.google.zxing", name = "core", version.ref = "zxing" }
+zxing-embedded = { group = "com.journeyapps", name = "zxing-android-embedded", version.ref = "zxingEmbedded" }
+
+[plugins]
+android-application = { id = "com.android.application", version.ref = "agp" }
+kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
