@@ -53,10 +53,11 @@ How it works: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Building and relea
   them.
 - **The voice warping makes locating a recording harder, not impossible**, and files you send as
   files go as they are.
-- **No iPhone, Windows or Mac.**
+- **A lost passcode can't be recovered**, and neither can an account without a backup.
+  
 - **It hasn't had an independent security audit yet.** It's built on Tor and libsignal, which are
   well studied, but NiiX's own code hasn't been checked by an outside expert.
-- **A lost passcode can't be recovered**, and neither can an account without a backup.
+
 
 ## The Look
 
