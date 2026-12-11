@@ -1,5 +1,3 @@
-//! Recording voice messages, straight into memory.
-
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -7,18 +5,14 @@ use gst::prelude::*;
 use niix_app::core::voice::{self, VoiceRecorder};
 use niix_app::i18n::{tr, trf};
 
-/// A voice message being recorded: from the default microphone, warped so its background
-/// is harder to use to locate it, and encoded to Opus in Ogg, kept in memory only. The warping and
-/// encoding are NiiX's own, the same on every device (see `niix_app::core::voice`). Dropping it
-/// stops the microphone and forgets what was recorded.
 pub struct Recorder {
     pipeline: gst::Pipeline,
     recording: Arc<Mutex<Option<VoiceRecorder>>>,
     started: Instant,
 }
 
+// ---- Recorder ----
 impl Recorder {
-    /// Starts recording.
     pub fn start() -> Result<Self, String> {
         gst::init().map_err(|e| e.to_string())?;
         let recorder = VoiceRecorder::new(voice::SAMPLE_RATE)
@@ -52,7 +46,6 @@ impl Recorder {
                         .collect();
                     let mut recording = into.lock().unwrap_or_else(PoisonError::into_inner);
                     let more = recording.as_mut().is_some_and(|r| r.push(&samples).unwrap_or(false));
-                    // The longest a voice message may be: the microphone stops there.
                     if more { Ok(gst::FlowSuccess::Ok) } else { Err(gst::FlowError::Eos) }
                 })
                 .build(),
@@ -61,12 +54,10 @@ impl Recorder {
         Ok(Self { pipeline, recording, started: Instant::now() })
     }
 
-    /// How long it has been recording.
     pub fn elapsed(&self) -> Duration {
         self.started.elapsed()
     }
 
-    /// A problem that stopped the recording, if one has.
     pub fn failed(&self) -> Option<String> {
         let bus = self.pipeline.bus()?;
         let message = bus.pop_filtered(&[gst::MessageType::Error])?;
@@ -78,7 +69,6 @@ impl Recorder {
         }
     }
 
-    /// Stops and returns the recording with its length in milliseconds.
     pub fn finish(self) -> Result<(Vec<u8>, u32), String> {
         self.pipeline.send_event(gst::event::Eos::new());
         if let Some(bus) = self.pipeline.bus()
@@ -106,14 +96,12 @@ impl Drop for Recorder {
     }
 }
 
-/// A voice message being played, from memory. Only Ogg Opus is decoded: what arrives from
-/// others goes through as few parsers as possible. Dropping it stops it.
 pub struct Player {
     pipeline: gst::Pipeline,
 }
 
+// ---- Player ----
 impl Player {
-    /// Gets a recording ready to play.
     pub fn new(audio: Vec<u8>) -> Result<Self, String> {
         gst::init().map_err(|e| e.to_string())?;
         let pipeline = gst::parse::launch(
@@ -129,27 +117,22 @@ impl Player {
         Ok(Self { pipeline })
     }
 
-    /// Plays from where it is.
     pub fn play(&self) -> bool {
         self.pipeline.set_state(gst::State::Playing).is_ok()
     }
 
-    /// Pauses where it is.
     pub fn pause(&self) {
         let _ = self.pipeline.set_state(gst::State::Paused);
     }
 
-    /// True while playing.
     pub fn is_playing(&self) -> bool {
         self.pipeline.current_state() == gst::State::Playing || self.pipeline.pending_state() == gst::State::Playing
     }
 
-    /// How far it has played, in milliseconds.
     pub fn position_ms(&self) -> u64 {
         self.pipeline.query_position::<gst::ClockTime>().map_or(0, gst::ClockTime::mseconds)
     }
 
-    /// True once it has played to the end, or failed; it is then back at the start, paused.
     pub fn ended(&self) -> bool {
         let Some(bus) = self.pipeline.bus() else { return true };
         let Some(_) = bus.pop_filtered(&[gst::MessageType::Eos, gst::MessageType::Error]) else { return false };
@@ -165,18 +148,17 @@ impl Drop for Player {
     }
 }
 
-/// A length as minutes and seconds.
 pub fn clock(millis: u64) -> String {
     let secs = millis / 1000;
     format!("{}:{:02}", secs / 60, secs % 60)
 }
 
+// ---- Tests ----
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::panic)]
 mod tests {
     use super::*;
 
-    /// A second of tone as Ogg Opus, made by the same plugins the app uses.
     fn tone() -> Option<Vec<u8>> {
         gst::init().ok()?;
         let pipeline = gst::parse::launch(
@@ -219,7 +201,6 @@ mod tests {
             return;
         }
         let player = Player::new(b"<html>not audio</html>".to_vec());
-        // Either refused at once, or it fails on the bus and counts as ended.
         if let Ok(player) = player {
             let _ = player.play();
             let deadline = Instant::now() + Duration::from_secs(5);

@@ -1,22 +1,3 @@
-//! Offline delivery through Nostr relays: the mailbox.
-//!
-//! When a device can't be reached directly, the same Signal ciphertext is also left on public
-//! Nostr relays, which keep it until the device comes back and fetches it. Nostr is only a
-//! transport here: none of its messaging conventions are used, and no Nostr identity lasts beyond
-//! one event.
-//!
-//! - **Mailboxes.** Each device gives each device that writes to it a random 32-byte secret,
-//!   inside their Signal session. Every week (epoch) the secret yields an AES-256-GCM key and one
-//!   of [`BUCKETS`] buckets.
-//! - **Buckets.** The relay files an event under its bucket's tag, which is the same for every
-//!   mailbox in that bucket that week, whoever's it is. So a relay can't tell mailboxes apart or
-//!   count the traffic between two people. A device listens to its own buckets padded out with
-//!   decoy buckets, so the number it asks for says little about how many contacts it has.
-//! - **Events.** Each is signed with a fresh secp256k1 key (BIP-340), thrown away after signing.
-//!
-//! This is the old app's design (its PROTOCOL.md, section 5), kept byte for byte where it is
-//! visible to relays.
-
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -33,27 +14,20 @@ use zeroize::Zeroizing;
 
 use crate::random;
 
-/// The secret a device gives another, for that other one's envelopes to it.
 pub const SECRET_LEN: usize = 32;
-/// Seconds in an epoch: a week.
 pub const EPOCH_SECONDS: u64 = 7 * 24 * 60 * 60;
-/// How many buckets there are. Part of the protocol: changing it changes every tag.
 pub const BUCKETS: u16 = 1024;
-/// The event kind used. Regular, so relays store it.
 pub const KIND: u64 = 4459;
-/// How long relays are asked to keep an event (NIP-40).
 pub const KEEP_SECONDS: u64 = 14 * 24 * 60 * 60;
-/// The largest envelope published; most relays refuse events near 64 KiB.
 pub const MAX_ENVELOPE: usize = 40 * 1024;
-/// The most relays a device listens on, or publishes to for one recipient.
 pub const MAX_RELAYS: usize = 6;
-/// Buckets asked for are padded to a multiple of this, and never fewer.
+pub(crate) const LOOK_BACK_SECS: u64 = 6 * 60 * 60;
+pub(crate) const RECONNECT_FIRST: std::time::Duration = std::time::Duration::from_secs(5);
+pub(crate) const RECONNECT_MOST: std::time::Duration = std::time::Duration::from_secs(5 * 60);
+pub(crate) const QUIET_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 pub const DECOY_STEP: usize = 16;
-/// The longest relay address accepted.
 pub const MAX_URL_LEN: usize = 256;
 
-/// The relays used until someone chooses their own. Two are reached at their operators' onion
-/// addresses, so nothing leaves Tor through an exit for them; the other two are a fallback.
 pub const DEFAULT_RELAYS: [&str; 4] = [
     "ws://nostrnetl6yd5whkldj3vqsxyyaq3tkuspy23a3qgx7cdepb4564qgqd.onion",
     "ws://oxtrdevav64z64yb7x6rjg4ntzqjhedm5b5zjqulugknhzr46ny2qbad.onion",
@@ -66,8 +40,6 @@ const BUCKET_LABEL: &[u8] = b"niix-nostr-bucket-v1";
 const NONCE_LEN: usize = 12;
 const GCM_TAG_LEN: usize = 16;
 
-/// A relay's address, checked: `wss://` anywhere, plain `ws://` only for an onion service (whose
-/// connection Tor already encrypts end to end; on the open Internet a Tor exit could read it).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct RelayUrl {
     url: String,
@@ -77,8 +49,8 @@ pub struct RelayUrl {
     tls: bool,
 }
 
+// ---- RelayUrl ----
 impl RelayUrl {
-    /// Parses and checks a relay address. Host names are lower-cased; a trailing slash goes.
     pub fn parse(text: &str) -> Option<Self> {
         let text = text.trim();
         if text.is_empty() || text.len() > MAX_URL_LEN || text.chars().any(|c| c.is_whitespace() || c.is_control()) {
@@ -123,32 +95,26 @@ impl RelayUrl {
         Some(Self { url, host, port, path, tls })
     }
 
-    /// The address as text.
     pub fn as_str(&self) -> &str {
         &self.url
     }
 
-    /// The host to connect to.
     pub fn host(&self) -> &str {
         &self.host
     }
 
-    /// The port to connect to.
     pub fn port(&self) -> u16 {
         self.port
     }
 
-    /// The path to ask for, `/` at least.
     pub fn path(&self) -> &str {
         if self.path.is_empty() { "/" } else { &self.path }
     }
 
-    /// True for `wss://`.
     pub fn tls(&self) -> bool {
         self.tls
     }
 
-    /// True for an onion service.
     pub fn is_onion(&self) -> bool {
         self.host.ends_with(".onion")
     }
@@ -160,38 +126,29 @@ impl std::fmt::Display for RelayUrl {
     }
 }
 
-/// Reads a list of relays, one per line, keeping the valid ones, without repeats, at most
-/// [`MAX_RELAYS`].
 pub fn parse_relays(text: &str) -> Vec<RelayUrl> {
     let mut seen = HashSet::new();
     text.lines().filter_map(RelayUrl::parse).filter(|r| seen.insert(r.clone())).take(MAX_RELAYS).collect()
 }
 
-/// A list of relays as text, one per line.
 pub fn relays_text(relays: &[RelayUrl]) -> String {
     relays.iter().map(RelayUrl::as_str).collect::<Vec<_>>().join("\n")
 }
 
-/// The default relays.
 pub fn default_relays() -> Vec<RelayUrl> {
     DEFAULT_RELAYS.iter().filter_map(|r| RelayUrl::parse(r)).collect()
 }
 
-// ── Mailbox cryptography ─────────────────────────────────────────────────────────────────────
-
-/// The epoch a moment falls in.
 pub fn epoch_of(unix_seconds: u64) -> u64 {
     unix_seconds / EPOCH_SECONDS
 }
 
-/// HKDF-SHA256 with the mailbox salt: 32 bytes for `label ‖ epoch`.
 fn derive(secret: &[u8; SECRET_LEN], label: &[u8], epoch: u64) -> Zeroizing<[u8; 32]> {
     let hk = Hkdf::<Sha256>::new(Some(SALT), secret);
     let mut info = Vec::with_capacity(label.len().saturating_add(8));
     info.extend_from_slice(label);
     info.extend_from_slice(&epoch.to_be_bytes());
     let mut out = Zeroizing::new([0u8; 32]);
-    // 32 bytes is always a valid HKDF-SHA256 output length.
     let _ = hk.expand(&info, out.as_mut());
     out
 }
@@ -200,7 +157,6 @@ fn bucket_of(derived: &[u8; 32]) -> u16 {
     u16::from_be_bytes([derived[0], derived[1]]) % BUCKETS
 }
 
-/// A bucket's tag in an epoch: the same for everyone. 64 hex characters.
 pub fn bucket_tag(epoch: u64, bucket: u16) -> String {
     let mut hash = Sha256::new();
     hash.update(BUCKET_LABEL);
@@ -209,19 +165,14 @@ pub fn bucket_tag(epoch: u64, bucket: u16) -> String {
     hex(&hash.finalize())
 }
 
-/// The tag a mailbox's envelopes carry in `epoch`: its bucket's.
 pub fn tag(secret: &[u8; SECRET_LEN], epoch: u64) -> String {
     bucket_tag(epoch, bucket_of(&derive(secret, b"bucket", epoch)))
 }
 
-/// The mailbox's key in `epoch`.
 pub fn key(secret: &[u8; SECRET_LEN], epoch: u64) -> Zeroizing<[u8; 32]> {
     derive(secret, b"key", epoch)
 }
 
-/// `count` tags of other buckets to listen to as well, none in `exclude`. They come from `seed`,
-/// a secret of this device, so they stay the same all epoch: decoys that changed from one
-/// connection to the next would give the real ones away.
 pub fn decoy_tags(seed: &[u8; SECRET_LEN], epoch: u64, count: usize, exclude: &BTreeSet<String>) -> Vec<String> {
     let mut decoys = Vec::new();
     let mut seen = HashSet::new();
@@ -238,8 +189,6 @@ pub fn decoy_tags(seed: &[u8; SECRET_LEN], epoch: u64, count: usize, exclude: &B
     decoys
 }
 
-/// How many tags to ask for in all, for `real` real ones: a multiple of [`DECOY_STEP`], at least
-/// one step.
 pub fn padded_count(real: usize) -> usize {
     real.div_ceil(DECOY_STEP).max(1).saturating_mul(DECOY_STEP)
 }
@@ -250,7 +199,6 @@ fn aad(tag: &str) -> Vec<u8> {
     aad
 }
 
-/// Seals `plain` for a mailbox in `epoch`: base64 of nonce ‖ AES-256-GCM, bound to the tag.
 pub fn seal(secret: &[u8; SECRET_LEN], epoch: u64, plain: &[u8]) -> Option<String> {
     let key = key(secret, epoch);
     let tag = tag(secret, epoch);
@@ -263,8 +211,6 @@ pub fn seal(secret: &[u8; SECRET_LEN], epoch: u64, plain: &[u8]) -> Option<Strin
     Some(BASE64.encode(out))
 }
 
-/// Opens an envelope with a mailbox's key and the tag it was filed under; `None` if it isn't
-/// that mailbox's, or is damaged.
 pub fn open(key: &[u8; 32], tag: &str, content: &str) -> Option<Vec<u8>> {
     let raw = BASE64.decode(content).ok()?;
     if raw.len() <= NONCE_LEN.saturating_add(GCM_TAG_LEN) {
@@ -285,24 +231,14 @@ fn unhex(text: &str) -> Option<Vec<u8>> {
     data_encoding::HEXLOWER.decode(text.as_bytes()).ok()
 }
 
-// ── Events ───────────────────────────────────────────────────────────────────────────────────
-
-/// A Nostr event.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Event {
-    /// SHA-256 of the serialized event, hex.
     pub id: String,
-    /// The signing key, x-only, hex.
     pub pubkey: String,
-    /// Seconds since 1970.
     pub created_at: u64,
-    /// Its kind.
     pub kind: u64,
-    /// Its tags.
     pub tags: Vec<Vec<String>>,
-    /// Its content.
     pub content: String,
-    /// BIP-340 signature of the id, hex.
     pub sig: String,
 }
 
@@ -311,9 +247,8 @@ fn event_id(pubkey: &str, created_at: u64, kind: u64, tags: &[Vec<String>], cont
     Sha256::digest(serialized.as_bytes()).into()
 }
 
+// ---- Event ----
 impl Event {
-    /// A mailbox envelope: `content` filed under `tag`, kept by relays for two weeks, signed with
-    /// a key made for it alone.
     pub fn envelope(tag: &str, content: String, created_at: u64) -> Option<Self> {
         let tags = vec![
             vec!["z".to_owned(), tag.to_owned()],
@@ -322,7 +257,6 @@ impl Event {
         Self::sign(KIND, tags, content, created_at)
     }
 
-    /// Signs an event with a fresh key, which is then forgotten.
     pub fn sign(kind: u64, tags: Vec<Vec<String>>, content: String, created_at: u64) -> Option<Self> {
         let key = loop {
             let bytes: Zeroizing<[u8; 32]> = Zeroizing::new(random::array().ok()?);
@@ -337,7 +271,6 @@ impl Event {
         Some(Self { id: hex(&id), pubkey, created_at, kind, tags, content, sig: hex(&sig.to_bytes()) })
     }
 
-    /// True if the id is the event's hash and the signature is good.
     pub fn verify(&self) -> bool {
         let id = event_id(&self.pubkey, self.created_at, self.kind, &self.tags, &self.content);
         if hex(&id) != self.id {
@@ -350,12 +283,10 @@ impl Event {
         key.verify_raw(&id, &sig).is_ok()
     }
 
-    /// The first value of the tag named `name`.
     pub fn tag(&self, name: &str) -> Option<&str> {
         self.tags.iter().find(|t| t.first().is_some_and(|n| n == name)).and_then(|t| t.get(1)).map(String::as_str)
     }
 
-    /// As JSON.
     pub fn to_json(&self) -> Value {
         json!({
             "id": self.id,
@@ -368,7 +299,6 @@ impl Event {
         })
     }
 
-    /// From JSON; `None` if any field is missing or of the wrong type.
     pub fn from_json(value: &Value) -> Option<Self> {
         let text = |name: &str| value.get(name)?.as_str().map(str::to_owned);
         let tags = value
@@ -389,17 +319,14 @@ impl Event {
     }
 }
 
-/// What a device asks a relay for: mailbox envelopes in these buckets, since then.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Filter {
-    /// Bucket tags.
     pub tags: Vec<String>,
-    /// Seconds since 1970.
     pub since: u64,
 }
 
+// ---- Filter ----
 impl Filter {
-    /// As the JSON a relay expects.
     pub fn to_json(&self) -> Value {
         json!({ "kinds": [KIND], "#z": self.tags, "since": self.since })
     }
@@ -420,26 +347,21 @@ impl Filter {
     }
 }
 
-/// What a device says to a relay.
 pub mod client {
     use super::{Event, Filter, Value, json};
 
-    /// Publish an event.
     pub fn event(event: &Event) -> String {
         json!(["EVENT", event.to_json()]).to_string()
     }
 
-    /// Subscribe.
     pub fn req(id: &str, filter: &Filter) -> String {
         json!(["REQ", id, filter.to_json()]).to_string()
     }
 
-    /// End a subscription.
     pub fn close(id: &str) -> String {
         json!(["CLOSE", id]).to_string()
     }
 
-    /// Reads what a relay said.
     pub fn read(text: &str) -> Option<super::RelaySaid> {
         let value: Value = serde_json::from_str(text).ok()?;
         let parts = value.as_array()?;
@@ -459,39 +381,14 @@ pub mod client {
     }
 }
 
-/// What a relay says.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RelaySaid {
-    /// An event for a subscription.
-    Event {
-        /// Which subscription.
-        subscription: String,
-        /// The event.
-        event: Event,
-    },
-    /// The stored events for a subscription have all been sent; live ones follow.
-    Eose {
-        /// Which subscription.
-        subscription: String,
-    },
-    /// Whether a published event was taken.
-    Ok {
-        /// The event's id.
-        id: String,
-        /// True if stored.
-        accepted: bool,
-    },
-    /// The relay ended a subscription.
-    Closed {
-        /// Which subscription.
-        subscription: String,
-    },
+    Event { subscription: String, event: Event },
+    Eose { subscription: String },
+    Ok { id: String, accepted: bool },
+    Closed { subscription: String },
 }
 
-// ── A relay in memory, for tests ─────────────────────────────────────────────────────────────
-
-/// Nostr relays inside one process, for tests: they store events and answer subscriptions as a
-/// real relay does, for this mailbox's kind of event.
 #[derive(Debug, Clone, Default)]
 pub struct MemoryRelays {
     relays: Arc<Mutex<HashMap<String, Arc<MemoryRelay>>>>,
@@ -503,32 +400,29 @@ struct MemoryRelay {
     live: broadcast::Sender<Event>,
 }
 
-/// One connection to a [`MemoryRelays`] relay: text frames each way.
 #[derive(Debug)]
 pub struct MemorySocket {
     to_relay: mpsc::UnboundedSender<String>,
     from_relay: mpsc::UnboundedReceiver<String>,
 }
 
+// ---- MemorySocket ----
 impl MemorySocket {
-    /// Sends a frame to the relay.
     pub fn send(&self, text: String) -> bool {
         self.to_relay.send(text).is_ok()
     }
 
-    /// The relay's next frame; `None` once it has closed.
     pub async fn recv(&mut self) -> Option<String> {
         self.from_relay.recv().await
     }
 }
 
+// ---- MemoryRelays ----
 impl MemoryRelays {
-    /// No relays yet; each comes into being when first connected to.
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Everything a relay holds, for checking what it was told.
     pub fn stored(&self, url: &str) -> Vec<Event> {
         self.relay(url).events.lock().unwrap_or_else(PoisonError::into_inner).clone()
     }
@@ -540,7 +434,6 @@ impl MemoryRelays {
         }))
     }
 
-    /// Opens a connection to the relay at `url`. Needs a Tokio runtime.
     pub fn connect(&self, url: &str) -> MemorySocket {
         let relay = self.relay(url);
         let (to_relay, mut incoming) = mpsc::unbounded_channel::<String>();
@@ -599,6 +492,7 @@ impl MemoryRelays {
     }
 }
 
+// ---- Tests ----
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::indexing_slicing, clippy::arithmetic_side_effects)]
 mod tests {
@@ -638,7 +532,6 @@ mod tests {
 
     #[test]
     fn tags_match_the_old_app() {
-        // The same derivation as the old app's MailboxCrypto, so relays see the same buckets.
         let mut hash = Sha256::new();
         hash.update(b"niix-nostr-bucket-v1");
         hash.update(5u64.to_be_bytes());

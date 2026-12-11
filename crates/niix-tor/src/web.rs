@@ -1,7 +1,4 @@
-//! Fetching a file from the web, over Tor: for update notices and updates, so checking for an
-//! update tells nobody who, or where, is checking.
-
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use arti_client::{IsolationToken, StreamPrefs};
@@ -17,45 +14,38 @@ use tokio_rustls::rustls::{ClientConfig, RootCertStore};
 
 use crate::TorTransport;
 
-/// How many redirects are followed.
 const MAX_REDIRECTS: u8 = 5;
-/// How long reaching a server and getting its answer may take.
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(90);
-/// How long any one piece of a download may take to come.
 const READ_TIMEOUT: Duration = Duration::from_secs(60);
 
-/// Why a fetch failed.
 #[derive(Debug, thiserror::Error)]
 pub enum FetchError {
-    /// Not an https address, or one on a host that isn't allowed.
     #[error("not an allowed address")]
     NotAllowed,
-    /// The server couldn't be reached, or stopped answering.
     #[error("the server couldn't be reached over Tor")]
     Unreachable,
-    /// The server answered with something other than the file.
     #[error("the server answered {0}")]
     Status(u16),
-    /// More arrived than may.
     #[error("the file is larger than allowed")]
     TooLarge,
-    /// Whatever was receiving the file gave up.
     #[error("{0}")]
     Sink(String),
 }
 
 pub(crate) fn tls() -> Result<TlsConnector, FetchError> {
-    let roots = RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() };
-    let provider = Arc::new(tokio_rustls::rustls::crypto::ring::default_provider());
-    let config = ClientConfig::builder_with_provider(provider)
-        .with_safe_default_protocol_versions()
-        .map_err(|_| FetchError::Unreachable)?
-        .with_root_certificates(roots)
-        .with_no_client_auth();
-    Ok(TlsConnector::from(Arc::new(config)))
+    static CONNECTOR: LazyLock<Option<TlsConnector>> = LazyLock::new(|| {
+        let roots = RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() };
+        let provider = Arc::new(tokio_rustls::rustls::crypto::ring::default_provider());
+        let config = ClientConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .ok()?
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+        Some(TlsConnector::from(Arc::new(config)))
+    });
+    CONNECTOR.clone().ok_or(FetchError::Unreachable)
 }
 
-/// Checks a URL: https, on an allowed host, no credentials. Returns the host and the path.
 fn allowed(url: &str, hosts: &[&str]) -> Result<(String, String), FetchError> {
     let uri: Uri = url.parse().map_err(|_| FetchError::NotAllowed)?;
     if uri.scheme_str() != Some("https") || uri.port_u16().is_some_and(|p| p != 443) {
@@ -73,10 +63,8 @@ fn allowed(url: &str, hosts: &[&str]) -> Result<(String, String), FetchError> {
     Ok((host, path))
 }
 
+// ---- TorTransport ----
 impl TorTransport {
-    /// Fetches an https file over Tor, handing it to `sink` piece by piece. Redirects are
-    /// followed only to the hosts in `hosts`; more than `max_bytes` is refused. Each fetch goes
-    /// over a circuit of its own, unlinked to anything else this device does.
     pub async fn fetch(
         &self,
         url: &str,
@@ -94,9 +82,6 @@ impl TorTransport {
     }
 }
 
-/// Fetches an https file over an ordinary connection, not Tor: quicker, but whoever watches
-/// this network, and the server, see that this device fetched it. Otherwise as
-/// [`TorTransport::fetch`].
 pub async fn fetch_direct(
     url: &str,
     hosts: &[&str],
@@ -187,6 +172,7 @@ where
     }
 }
 
+// ---- Tests ----
 #[cfg(test)]
 mod tests {
     use super::*;

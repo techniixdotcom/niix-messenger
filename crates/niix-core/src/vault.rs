@@ -1,16 +1,3 @@
-//! The key hierarchy that protects everything at rest.
-//!
-//! One random 32-byte *master key* encrypts the database and everything else, through keys
-//! derived from it per purpose ([`MasterKey::derive`]). The master key itself is stored only
-//! wrapped, in a small *vault* file, under a key made from two things:
-//!
-//! - a *device secret* the platform keeps for us (the Android Keystore, the desktop keyring), so
-//!   a copy of the files alone is useless on another device, and
-//! - the passcode, if one is set, stretched with Argon2id, so the files plus the device are still
-//!   useless without it.
-//!
-//! Changing the passcode rewraps the master key; nothing else is re-encrypted.
-
 use argon2::{Algorithm, Argon2, Params, Version};
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
@@ -20,11 +7,8 @@ use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use crate::random::{self, RandomError};
 
-/// Length of every symmetric key in the hierarchy.
 pub const KEY_LEN: usize = 32;
-/// Length of the device secret a platform must supply.
 pub const DEVICE_SECRET_LEN: usize = 32;
-/// The fewest characters a passcode may have.
 pub const MIN_PASSCODE_CHARS: usize = 6;
 
 const MAGIC: &[u8; 5] = b"NIIXV";
@@ -36,48 +20,33 @@ const HEADER_LEN: usize = MAGIC.len() + 1 + 1 + 12 + SALT_LEN;
 const VAULT_LEN: usize = HEADER_LEN + NONCE_LEN + KEY_LEN + TAG_LEN;
 const KEK_INFO: &[u8] = b"niix/vault/kek/v1";
 
-/// What can go wrong opening or making a vault.
 #[derive(Debug, thiserror::Error)]
 pub enum VaultError {
-    /// The passcode is wrong, or the device secret isn't the one the vault was made with. The two
-    /// are indistinguishable on purpose.
     #[error("wrong passcode")]
     WrongPasscode,
-    /// The vault needs a passcode and none was given, or the other way round.
     #[error("passcode required")]
     PasscodeMismatch,
-    /// The passcode is shorter than [`MIN_PASSCODE_CHARS`].
     #[error("passcode too short")]
     PasscodeTooShort,
-    /// The bytes aren't a vault this version understands.
     #[error("unreadable vault")]
     Malformed,
-    /// The key-stretching parameters are outside what this build accepts.
     #[error("unsupported key-stretching parameters")]
     BadParams,
-    /// No randomness.
     #[error(transparent)]
     Random(#[from] RandomError),
 }
 
-/// Argon2id cost parameters, stored in the vault so they can be raised later without breaking
-/// existing vaults.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct KdfParams {
-    /// Memory, in KiB.
     pub memory_kib: u32,
-    /// Passes over the memory.
     pub passes: u32,
-    /// Lanes.
     pub lanes: u32,
 }
 
+// ---- KdfParams ----
 impl KdfParams {
-    /// What new vaults use: 64 MiB, three passes. About half a second on a mid-range phone.
     pub const DEFAULT: Self = Self { memory_kib: 64 * 1024, passes: 3, lanes: 1 };
-    /// The floor: a vault claiming less is refused rather than opened weakly.
     const MIN_MEMORY_KIB: u32 = 8 * 1024;
-    /// The ceiling: a tampered vault must not be able to make unlocking exhaust the device.
     const MAX_MEMORY_KIB: u32 = 1024 * 1024;
     const MAX_PASSES: u32 = 16;
     const MAX_LANES: u32 = 8;
@@ -90,17 +59,14 @@ impl KdfParams {
     }
 }
 
-/// The key everything else hangs from. Wiped from memory when dropped.
 #[derive(Clone, Zeroize, ZeroizeOnDrop)]
 pub struct MasterKey([u8; KEY_LEN]);
 
+// ---- MasterKey ----
 impl MasterKey {
-    /// A key for one purpose. Different labels give unrelated keys, so no key is ever used for
-    /// two things.
     pub fn derive(&self, label: &str) -> Zeroizing<[u8; KEY_LEN]> {
         let mut out = Zeroizing::new([0u8; KEY_LEN]);
         let hk = Hkdf::<Sha256>::new(Some(b"niix/master/v1"), &self.0);
-        // Cannot fail: 32 bytes is far below HKDF-SHA256's output limit.
         let _ = hk.expand(label.as_bytes(), out.as_mut());
         out
     }
@@ -112,7 +78,6 @@ impl std::fmt::Debug for MasterKey {
     }
 }
 
-/// The wrapped master key, as stored on disk.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Vault {
     has_passcode: bool,
@@ -122,8 +87,8 @@ pub struct Vault {
     wrapped: [u8; KEY_LEN + TAG_LEN],
 }
 
+// ---- Vault ----
 impl Vault {
-    /// Makes a new master key and the vault that holds it.
     pub fn create(
         passcode: Option<&str>,
         device_secret: &[u8; DEVICE_SECRET_LEN],
@@ -134,12 +99,10 @@ impl Vault {
         Ok((vault, master))
     }
 
-    /// True if opening this vault needs a passcode.
     pub fn has_passcode(&self) -> bool {
         self.has_passcode
     }
 
-    /// Recovers the master key.
     pub fn unlock(
         &self,
         passcode: Option<&str>,
@@ -159,7 +122,6 @@ impl Vault {
         Ok(MasterKey(key))
     }
 
-    /// The same master key under a new passcode (or none), with a fresh salt and nonce.
     pub fn rewrap(
         master: &MasterKey,
         new_passcode: Option<&str>,
@@ -198,8 +160,6 @@ impl Vault {
         Ok(vault)
     }
 
-    /// Everything but the nonce and ciphertext. Authenticated, so nobody can turn the passcode
-    /// flag off or weaken the parameters without the unwrap failing.
     fn header(&self) -> [u8; HEADER_LEN] {
         let mut out = Vec::with_capacity(HEADER_LEN);
         out.extend_from_slice(MAGIC);
@@ -214,7 +174,6 @@ impl Vault {
         header
     }
 
-    /// The vault as it is written to disk.
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(VAULT_LEN);
         out.extend_from_slice(&self.header());
@@ -223,8 +182,6 @@ impl Vault {
         out
     }
 
-    /// Reads a vault back. Checks shape and bounds only; whether it opens is [`Vault::unlock`]'s
-    /// business.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, VaultError> {
         if bytes.len() != VAULT_LEN {
             return Err(VaultError::Malformed);
@@ -250,6 +207,7 @@ impl Vault {
 
 struct Reader<'a>(&'a [u8]);
 
+// ---- Reader ----
 impl Reader<'_> {
     fn take<const N: usize>(&mut self) -> Result<[u8; N], VaultError> {
         let (head, rest) = self.0.split_at_checked(N).ok_or(VaultError::Malformed)?;
@@ -258,8 +216,6 @@ impl Reader<'_> {
     }
 }
 
-/// The key that wraps the master key: the device secret, and the stretched passcode if there is
-/// one, combined so that both are needed.
 fn kek(
     passcode: Option<&str>,
     device_secret: &[u8; DEVICE_SECRET_LEN],
@@ -284,6 +240,7 @@ fn kek(
     Ok(out)
 }
 
+// ---- Tests ----
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::indexing_slicing)]
 mod tests {
@@ -319,11 +276,9 @@ mod tests {
         assert_eq!(read, vault);
         assert_eq!(read.unlock(Some("correct horse"), &DEVICE).unwrap().0, master.0);
 
-        // Turning the passcode flag off must not open it with the device secret alone.
         let mut no_flag = bytes.clone();
         no_flag[6] = 0;
         assert!(Vault::from_bytes(&no_flag).unwrap().unlock(None, &DEVICE).is_err());
-        // Every other single-byte change is caught too.
         for i in 0..bytes.len() {
             let mut bad = bytes.clone();
             bad[i] ^= 0x01;

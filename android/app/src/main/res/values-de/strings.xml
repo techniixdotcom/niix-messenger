@@ -44,9 +44,7 @@
     <string name="console_incorrect">falscher Code</string>
     <string name="step_setup_passcode">Schlüssel aus dem Code ableiten (Argon2id, 64 MiB) und verschlüsselte Datenbank anlegen</string>
     <string name="step_setup_device">verschlüsselte Datenbank anlegen</string>
-    <string name="step_profile">Profil speichern</string>
     <string name="step_duress">Notfallcode einrichten (Argon2id)</string>
-    <string name="step_keys">Identitätsschlüssel und Kyber-1024-Prekeys erzeugen</string>
     <string name="step_ready">fertig; Tor verbindet sich im Hintergrund</string>
     <string name="step_unlock">Schlüssel ableiten (Argon2id, 64 MiB) und Datenbank öffnen</string>
     <string name="step_open">verschlüsselte Datenbank öffnen</string>
@@ -57,7 +55,6 @@
     <string name="hint_duress_optional">Notfallcode (optional)</string>
     <string name="duress_invalid">Der Notfallcode braucht mindestens 6 Ziffern und muss sich von deinem Code unterscheiden</string>
     <string name="no_messages">Noch keine Nachrichten</string>
-    <string name="message_deleted">Diese Nachricht wurde gelöscht</string>
     <string name="attachment_label">[Anhang]</string>
     <string name="menu_my_code">Mein Code</string>
     <string name="menu_block">Kontakt blockieren</string>
@@ -109,7 +106,6 @@
     <string name="setting_remote_wipe_on">An. %1$d benannte(r) Kontakt(e) kann dieses Gerät löschen.</string>
     <string name="remote_wipe_title">Fernlöschung</string>
     <string name="remote_wipe_explain">Wenn aktiviert, kann ein von dir benannter Kontakt dieses Gerät aus der Ferne löschen.\n\nNur Kontakte, die du benennst, können das, und sie erfahren es, wenn du sie benennst. Ein Widerruf gilt sofort.\n\nEs wird nie etwas zurückgeschickt. Der Absender kann also nicht erkennen, ob es funktioniert hat oder ob dieses Gerät überhaupt existiert.</string>
-    <string name="remote_wipe_enable">Einschalten</string>
     <string name="remote_wipe_disable">Ausschalten</string>
     <string name="toast_verify_no_identity">Noch keine Verifizierung möglich. Tausche zuerst eine Nachricht mit diesem Kontakt aus.</string>
     <string name="remote_wipe_about">So funktioniert es…</string>
@@ -118,7 +114,6 @@
     <string name="remote_wipe_send_body">%1$s wird damit aufgefordert, alles auf dem eigenen Gerät zu löschen.\n\nDas lässt sich nicht rückgängig machen, und du bekommst in keinem Fall eine Bestätigung: Ein gelöschtes Gerät sieht genauso aus wie ein ausgeschaltetes.</string>
     <string name="remote_wipe_send_confirm">Löschanfrage senden</string>
     <string name="remote_wipe_sent">Anfrage gesendet. Eine Bestätigung gibt es absichtlich nicht.</string>
-    <string name="remote_wipe_no_identity">Tausche zuerst eine Nachricht mit diesem Kontakt aus, damit die Berechtigung an seine Identität gebunden werden kann.</string>
     <string name="remote_wipe_nominate">Kontakt benennen…</string>
     <string name="remote_wipe_manage">Benannte Kontakte…</string>
     <string name="remote_wipe_none_nominated">Noch keine Kontakte benannt</string>
@@ -271,7 +266,6 @@
     <string name="group_add_members">Mitglieder hinzufügen</string>
     <string name="group_promote">Zum Admin machen</string>
     <string name="group_remove">Aus der Gruppe entfernen</string>
-    <string name="group_not_admin">Das können nur Gruppenadmins</string>
     <string name="group_no_candidates">Keine weiteren Kontakte zum Hinzufügen</string>
     <string name="group_leave">Gruppe verlassen</string>
     <string name="group_leave_desc">Diese Gruppe und ihre Nachrichten von diesem Gerät entfernen</string>
@@ -312,15 +306,6 @@
     <string name="enable_passcode_title">Code festlegen</string>
     <string name="error_unknown">Unbekannter Fehler</string>
     <string name="update_no_changelog">(keine Änderungshinweise)</string>
-    <string name="install_err_missing">Das heruntergeladene Update fehlt oder ist leer.</string>
-    <string name="install_err_start">Die Installation konnte nicht gestartet werden: %1$s</string>
-    <string name="install_cancelled">Die Installation wurde abgebrochen.</string>
-    <string name="install_blocked">Android hat die Installation blockiert%1$s. Auf manchen Telefonen musst du dieser App erlauben, unbekannte Apps zu installieren, unter Einstellungen › Apps › Spezieller App-Zugriff.</string>
-    <string name="install_conflict">Dieses Update passt nicht zur installierten Version%1$s. Meist heißt das, dass es mit einem anderen Schlüssel signiert wurde als die App auf diesem Gerät, und das akzeptiert Android nie als Update. Exportiere zuerst in den Einstellungen ein Backup, deinstalliere dann und installiere neu; danach funktionieren Updates wieder.</string>
-    <string name="install_incompatible">Dieses Update ist mit diesem Gerät nicht kompatibel%1$s.</string>
-    <string name="install_invalid">Android hat die Update-Datei als ungültig abgelehnt%1$s. Meist liegt es daran, dass die Versionsnummer nicht höher als die installierte ist.</string>
-    <string name="install_storage">Nicht genug freier Speicher für das Update%1$s.</string>
-    <string name="install_failed">Installation fehlgeschlagen (Code %1$d)%2$s.</string>
     <string name="onboarding_link">Mit einem bestehenden Konto verknüpfen</string>
     <string name="link_title">Dieses Gerät verknüpfen</string>
     <string name="link_waiting_network">Verbindung zu Tor wird hergestellt…</string>
@@ -341,7 +326,6 @@
     <string name="devices_linked">Gerät verknüpft</string>
     <string name="devices_not_link_code">Das ist kein Verknüpfungscode. Scanne den Code auf dem neuen Gerät.</string>
     <string name="devices_too_many">Dieses Konto ist bereits auf %1$d Geräten</string>
-    <string name="devices_unreachable">Das neue Gerät war nicht erreichbar. Lass seinen Code geöffnet und versuche es erneut.</string>
     <string name="scan_link_prompt">Scanne den Code auf dem neuen Gerät</string>
     <string name="devices_join">Dieses Gerät mit einem anderen Konto verknüpfen</string>
     <string-array name="decoy_names">
@@ -399,7 +383,6 @@
     <string name="stopped_notice_dismiss">Nicht jetzt</string>
     <string name="setting_announce_online">Kontakten sagen, wenn ich wieder online bin</string>
     <string name="setting_announce_online_desc">Nach dem Wiederverbinden bekommen deine Kontakte eine winzige Nachricht, damit ihre Telefone sofort senden, was für dich gewartet hat. Standardmäßig aus: Sie erfahren dadurch, wann du online kommst.</string>
-    <string name="install_samsung_auto_blocker">Auf Samsung-Telefonen ist das meist der Auto Blocker, der nur Apps aus dem Galaxy Store und dem Play Store zulässt. Schalte ihn unter Einstellungen › Sicherheit und Datenschutz › Auto Blocker aus, aktualisiere und schalte ihn danach wieder ein, wenn du möchtest.</string>
     <string name="inactivity_wipe_after">Wenn %1$s lang nicht genutzt</string>
     <plurals name="duration_days">
         <item quantity="one">%1$d Tag</item>
@@ -430,7 +413,6 @@
     <string name="attachment_kind_audio">Audio</string>
     <string name="certificate_unknown">unbekannt</string>
 
-    <!-- Voice calls -->
     <string name="menu_voice_call">Sprachanruf</string>
     <string name="menu_calls_allow">Sprachanrufe erlauben</string>
     <string name="menu_calls_stop">Sprachanrufe nicht mehr erlauben</string>
@@ -440,11 +422,9 @@
     <string name="calls_allowed_toast">Anrufe erlaubt. Sie sind möglich, sobald die andere Person sie auch erlaubt.</string>
     <string name="calls_stopped_toast">Anrufe beendet</string>
     <string name="calls_need_verification">Sprachanrufe sind nur mit Kontakten möglich, deren Sicherheitsnummer du verifiziert hast. Prüfe sie zuerst gemeinsam.</string>
-    <string name="calls_waiting">%1$s hat Anrufe mit dir noch nicht erlaubt</string>
     <string name="calls_unavailable">Anrufe sind in diesem Chat noch nicht möglich</string>
     <string name="call_status_calling">Anruf wird aufgebaut…</string>
     <string name="call_status_incoming">Eingehender Anruf</string>
-    <string name="call_status_connecting">Verbinde…</string>
     <string name="call_ended">Anruf beendet</string>
     <string name="call_declined">Abgelehnt</string>
     <string name="call_busy">Besetzt</string>
@@ -467,10 +447,8 @@
     <string name="call_safety_hint">Lest ihn euch gegenseitig vor. Stimmt er überein, sitzt niemand dazwischen.</string>
     <string name="call_hidden_name">NiiX-Anruf</string>
     <string name="notif_calls_channel">Anrufe</string>
-    <string name="notif_call_ongoing_channel">Laufender Anruf</string>
     <string name="notif_incoming_call">Eingehender Anruf</string>
     <string name="notif_missed_call">Verpasster Anruf</string>
-    <string name="notif_call_in_progress">Anruf läuft</string>
     <string name="call_ring_title">Anrufe richtig klingeln lassen</string>
     <string name="call_ring_full_screen">Damit ein Anruf auf dem Bildschirm bleibt, bis du annimmst oder ablehnst, braucht NiiX die Berechtigung für Vollbildbenachrichtigungen. Ohne sie blendet Android einen eingehenden Anruf nach ein paar Sekunden aus, auch wenn er in der Benachrichtigungsleiste weiterklingelt.\n\nAktiviere im nächsten Bildschirm Vollbildbenachrichtigungen für NiiX.</string>
     <string name="call_ring_notifications_off">Benachrichtigungen sind für NiiX ausgeschaltet, daher können eingehende Anrufe nicht klingeln. Schalte sie ein, um Anrufe annehmen zu können.</string>

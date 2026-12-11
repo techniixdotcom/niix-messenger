@@ -1,11 +1,6 @@
-//! The old app's own text, looked up by the same names it used, with its translations: the
-//! desktop's few strings first, then the phone app's, as the old desktop app did. Formats are
-//! Android's (`%1$s`, `%d`, `%%`); plurals follow the language's rules.
-
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-/// The text tables, one per language: this app's own, then the phone app's.
 const SOURCES: [(&str, &str, &str); 12] = [
     (
         "en",
@@ -69,7 +64,6 @@ const SOURCES: [(&str, &str, &str); 12] = [
     ),
 ];
 
-/// One language's text.
 #[derive(Default)]
 struct Table {
     strings: HashMap<String, String>,
@@ -77,7 +71,6 @@ struct Table {
     arrays: HashMap<String, Vec<String>>,
 }
 
-/// The tables for the language in use, then English.
 fn chain() -> &'static [Table] {
     static CHAIN: OnceLock<Vec<Table>> = OnceLock::new();
     CHAIN.get_or_init(|| {
@@ -96,17 +89,14 @@ fn chain() -> &'static [Table] {
     })
 }
 
-/// The text called `name`, or the name itself if there is none.
 pub fn s(name: &str) -> String {
     chain().iter().find_map(|t| t.strings.get(name)).cloned().unwrap_or_else(|| name.to_owned())
 }
 
-/// The text called `name` with `args` put in its `%1$s`-style places.
 pub fn sf(name: &str, args: &[&dyn std::fmt::Display]) -> String {
     format(&s(name), args)
 }
 
-/// The plural called `name` for `count`, with `count` put in its places when no `args` are given.
 pub fn plural(name: &str, count: u64, args: &[&dyn std::fmt::Display]) -> String {
     let category = niix_app::i18n::plural_category(niix_app::i18n::current().language(), count);
     let raw = chain()
@@ -117,7 +107,6 @@ pub fn plural(name: &str, count: u64, args: &[&dyn std::fmt::Display]) -> String
     if args.is_empty() { format(&raw, &[&count]) } else { format(&raw, args) }
 }
 
-/// Puts `args` in an Android format: `%1$s`, `%2$d`, `%s`, `%d` and `%%`.
 fn format(raw: &str, args: &[&dyn std::fmt::Display]) -> String {
     let mut out = String::with_capacity(raw.len());
     let mut next = 0usize;
@@ -177,7 +166,6 @@ fn format(raw: &str, args: &[&dyn std::fmt::Display]) -> String {
     out
 }
 
-/// Reads an Android string resource file.
 fn parse(xml: &str) -> Table {
     let mut table = Table::default();
     let mut rest = xml;
@@ -219,7 +207,6 @@ fn parse(xml: &str) -> Table {
     table
 }
 
-/// The text up to the closing tag of `element`, and what follows it.
 fn content<'a>(after: &'a str, element: &str) -> (&'a str, &'a str) {
     let close = format!("</{element}>");
     match after.find(&close) {
@@ -230,7 +217,6 @@ fn content<'a>(after: &'a str, element: &str) -> (&'a str, &'a str) {
     }
 }
 
-/// The `<item>`s inside a plural or a list, with their attributes.
 fn items(inner: &str) -> Vec<(&str, &str)> {
     let mut found = Vec::new();
     let mut rest = inner;
@@ -246,7 +232,6 @@ fn items(inner: &str) -> Vec<(&str, &str)> {
     found
 }
 
-/// The value of `name="..."` in a tag.
 fn attribute(tag: &str, name: &str) -> Option<String> {
     let key = format!("{name}=\"");
     let start = tag.find(&key)?.checked_add(key.len())?;
@@ -255,7 +240,6 @@ fn attribute(tag: &str, name: &str) -> Option<String> {
     Some(value.get(..end)?.to_owned())
 }
 
-/// Android's escapes and XML's entities, and the quotes that keep spaces as they are.
 fn unescape(raw: &str) -> String {
     let trimmed = raw.trim();
     let quoted = trimmed.len() >= 2 && trimmed.starts_with('"') && trimmed.ends_with('"');
@@ -283,6 +267,7 @@ fn unescape(raw: &str) -> String {
     out
 }
 
+// ---- Tests ----
 #[cfg(test)]
 mod tests {
     use super::*;

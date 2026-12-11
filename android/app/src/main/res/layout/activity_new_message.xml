@@ -107,7 +107,6 @@
                 app:cornerRadius="14dp" />
         </LinearLayout>
 
-        <!-- New group: a name and who's in it. -->
         <LinearLayout
             android:id="@+id/panel_group"
             android:layout_width="match_parent"

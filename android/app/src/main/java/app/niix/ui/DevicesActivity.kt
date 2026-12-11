@@ -14,13 +14,12 @@ import com.journeyapps.barcodescanner.ScanOptions
 import uniffi.niix_ffi.DeviceEntry
 import uniffi.niix_ffi.Standing
 
-/** This account's devices: which ones there are, linking another, and removing one. */
 class DevicesActivity : SecureActivity() {
-
     private val scan = registerForActivityResult(ScanContract()) { result ->
         result.contents?.let(::confirmLink)
     }
 
+    // ---- Lifecycle ----
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_devices)
@@ -43,8 +42,6 @@ class DevicesActivity : SecureActivity() {
 
     private fun load() {
         withCore({ it.standing() to it.devices() }) { (standing, devices) ->
-            // Only the account's main device links others and removes them. A device set up to
-            // join an account and not linked yet can go back to its code.
             findViewById<MaterialButton>(R.id.link_new).visibility = if (standing == Standing.MAIN) View.VISIBLE else View.GONE
             findViewById<MaterialButton>(R.id.join_other).visibility = if (standing == Standing.WAITING) View.VISIBLE else View.GONE
             val list = findViewById<LinearLayout>(R.id.device_list)
@@ -79,10 +76,6 @@ class DevicesActivity : SecureActivity() {
             .showDestructive()
     }
 
-    /**
-     * Linking hands the other phone this account's key, so it's confirmed first: a code shown by
-     * someone else and scanned in the belief it was something harmless would give them the account.
-     */
     private fun confirmLink(code: String) {
         niixDialog(this)
             .setTitle(R.string.devices_link_confirm_title)

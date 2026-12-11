@@ -7,7 +7,6 @@ import com.google.zxing.EncodeHintType
 import com.google.zxing.MultiFormatWriter
 
 object QrCodes {
-
     fun encode(content: String, sizePx: Int): Bitmap? = runCatching {
         val hints = mapOf(EncodeHintType.MARGIN to 2)
         val matrix = MultiFormatWriter().encode(content, BarcodeFormat.QR_CODE, sizePx, sizePx, hints)

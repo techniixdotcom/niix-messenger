@@ -19,7 +19,6 @@ import kotlinx.coroutines.withContext
 import uniffi.niix_ffi.GroupInfo
 
 class GroupInfoActivity : SecureActivity() {
-
     private var conversationId: Long = -1
     private var amAdmin = false
     private var leaving = false
@@ -36,6 +35,7 @@ class GroupInfoActivity : SecureActivity() {
         }
     }
 
+    // ---- Lifecycle ----
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         conversationId = intent.getLongExtra(EXTRA_ID, -1)
@@ -137,10 +137,6 @@ class GroupInfoActivity : SecureActivity() {
         }
     }
 
-    /**
-     * A tap opens the member's profile page, which has the admin options when there are any.
-     * [contact] is null for this device's own row.
-     */
     private fun memberRow(contact: Long?, name: String, admin: Boolean): TextView {
         val label = if (admin) getString(R.string.group_member_admin, name) else name
         return TextView(this).apply {
@@ -213,6 +209,7 @@ class GroupInfoActivity : SecureActivity() {
         }
     }
 
+    // ---- Constants ----
     companion object {
         const val EXTRA_ID = "id"
     }

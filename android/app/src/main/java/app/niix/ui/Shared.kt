@@ -1,8 +1,15 @@
 package app.niix.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
+import android.graphics.BlurMaskFilter
+import android.os.Build
+import android.os.PersistableBundle
+import android.view.View
 import android.widget.TextView
 import android.widget.Toast
+import androidx.annotation.StringRes
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import app.niix.R
@@ -17,10 +24,9 @@ import uniffi.niix_ffi.Niix
 import uniffi.niix_ffi.NoticeInfo
 import uniffi.niix_ffi.NoticeKind
 
-/** Where calls stand with a contact, which decides what the chat offers. */
+// ---- CallAvailability ----
 enum class CallAvailability { READY, WAITING_FOR_THEM, NOT_ALLOWED, NEEDS_VERIFICATION, UNAVAILABLE }
 
-/** Calls are only between two verified contacts who have both allowed them. */
 fun callAvailability(contact: ContactInfo?): CallAvailability = when {
     contact == null || contact.blocked || !contact.accepted -> CallAvailability.UNAVAILABLE
     contact.calls && contact.theyAllowCalls -> CallAvailability.READY
@@ -29,10 +35,7 @@ fun callAvailability(contact: ContactInfo?): CallAvailability = when {
     else -> CallAvailability.NOT_ALLOWED
 }
 
-/**
- * Incoming messages tapped to reveal while blurring is on. Kept for as long as NiiX stays
- * unlocked, and forgotten when it locks, so they are blurred again next time.
- */
+// ---- Revealed ----
 object Revealed {
     private val ids = HashSet<Long>()
 
@@ -48,16 +51,13 @@ object Revealed {
     fun clear() = ids.clear()
 }
 
-/** A length of time as minutes and seconds, 1:05. */
 fun clock(millis: Long): String {
     val secs = (millis / 1000).coerceAtLeast(0)
     return "%d:%02d".format(secs / 60, secs % 60)
 }
 
-/** A line about a change to a chat. [by] is who made it, or null for this phone. */
 fun noticeText(notice: NoticeInfo, by: String?): String {
     val text = notice.text
-    // Sentences differ in many languages when "you" did it, so each has its own.
     return when (notice.kind) {
         NoticeKind.CREATED -> if (by == null) trf("You made the group “{group}”", "group" to text) else trf("{name} made the group “{group}”", "name" to by, "group" to text)
         NoticeKind.RENAMED -> if (by == null) trf("You renamed the group to “{group}”", "group" to text) else trf("{name} renamed the group to “{group}”", "name" to by, "group" to text)
@@ -78,7 +78,6 @@ fun noticeText(notice: NoticeInfo, by: String?): String {
     }
 }
 
-/** What a chat's list row says about its newest message. */
 fun chatPreview(context: Context, chat: ChatInfo): String {
     chat.lastNotice?.let { return noticeText(it, chat.lastSender) }
     if (chat.lastHasFile) return context.getString(R.string.attachment_label)
@@ -89,12 +88,28 @@ fun Context.toast(message: String) = Toast.makeText(this, message, Toast.LENGTH_
 
 fun Context.toast(message: Int) = Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
 
+fun TextView.setBlurred(on: Boolean) {
+    if (on) {
+        setLayerType(View.LAYER_TYPE_SOFTWARE, null)
+        paint.maskFilter = BlurMaskFilter((textSize / 2.2f).coerceAtLeast(4f), BlurMaskFilter.Blur.NORMAL)
+    } else {
+        paint.maskFilter = null
+        setLayerType(View.LAYER_TYPE_NONE, null)
+    }
+    invalidate()
+}
+
+fun Context.copyText(text: String, @StringRes confirm: Int, sensitive: Boolean = false) {
+    val clip = ClipData.newPlainText("", text)
+    if (sensitive) {
+        clip.description.extras = PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
+    }
+    getSystemService(ClipboardManager::class.java)?.setPrimaryClip(clip)
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) toast(confirm)
+}
+
 fun Context.dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
-/**
- * Runs [work] on the core off the main thread, then [done] with its result on it, or shows why
- * it failed. Does nothing if NiiX isn't running.
- */
 fun <T> AppCompatActivity.withCore(work: (Niix) -> T, done: (T) -> Unit = {}) {
     val core = (application as app.niix.NiixApp).niix ?: return
     lifecycleScope.launch {
@@ -104,10 +119,6 @@ fun <T> AppCompatActivity.withCore(work: (Niix) -> T, done: (T) -> Unit = {}) {
     }
 }
 
-/**
- * The disappearing-message choices, with the note on what they can't do, the same from the
- * chat's own menu and from a long press on the main screen.
- */
 fun AppCompatActivity.showTimerDialog(conversation: (Niix) -> Long, done: () -> Unit = {}) {
     val labels = arrayOf(
         getString(R.string.timer_off),
@@ -117,8 +128,6 @@ fun AppCompatActivity.showTimerDialog(conversation: (Niix) -> Long, done: () -> 
         getString(R.string.timer_1week),
     )
     val seconds = intArrayOf(0, 5 * 60, 60 * 60, 24 * 60 * 60, 7 * 24 * 60 * 60)
-    // What it doesn't do, below the choices: people tend to assume it stops the other person
-    // keeping a copy, which no app can. setView, since setMessage would replace the list.
     val note = TextView(this).apply {
         setText(R.string.timer_limits_note)
         textSize = 13f
@@ -138,17 +147,24 @@ fun AppCompatActivity.showTimerDialog(conversation: (Niix) -> Long, done: () -> 
         .show()
 }
 
-/**
- * Everything was just erased, here or from afar: nothing that was on screen may stay there, and
- * NiiX starts again at setting up an account, with the task cleared so no screen behind it still
- * holds what was destroyed.
- */
+fun AppCompatActivity.wipeEverything(before: () -> Unit = {}) {
+    val core = (application as app.niix.NiixApp).niix ?: return
+    lifecycleScope.launch {
+        withContext(Dispatchers.IO) {
+            runCatching { core.wipeEverywhere() }.onFailure { runCatching { core.wipe() } }
+        }
+        before()
+        wiped(this@wipeEverything)
+    }
+}
+
 fun wiped(context: Context) {
     Revealed.clear()
     app.niix.TempFiles.purge(context)
     runCatching { app.niix.ConnectionService.stop(context) }
     app.niix.Notifications.clearAll(context)
     runCatching { context.getSystemService(android.content.ClipboardManager::class.java)?.clearPrimaryClip() }
+    (context.applicationContext as app.niix.NiixApp).renewDeviceSecret()
     runCatching {
         context.startActivity(
             android.content.Intent(context, OnboardingActivity::class.java)

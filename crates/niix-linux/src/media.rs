@@ -1,6 +1,3 @@
-//! Playing a received video or audio file, and showing a received picture, inside NiiX and from
-//! memory, so its plain copy never reaches the disk.
-
 use adw::prelude::*;
 use gtk::{gdk, gio, glib};
 use niix_app::NiixEngine;
@@ -11,17 +8,14 @@ use niix_app::messages::Describe;
 
 use crate::ui::toast;
 
-/// True for the kinds of file played here.
 pub fn playable(mime: &str) -> bool {
     mime.starts_with("video/") || mime.starts_with("audio/")
 }
 
-/// True for the pictures shown here. SVG is left out: it is a document, not a picture.
 pub fn viewable(mime: &str) -> bool {
     mime.starts_with("image/") && mime != "image/svg+xml"
 }
 
-/// Decrypts the file of `message` into memory and plays it in a window over `parent`.
 pub fn play(parent: &impl IsA<gtk::Widget>, engine: &NiixEngine, message: Id, name: &str) {
     let engine = engine.clone();
     let parent: gtk::Widget = parent.clone().upcast();
@@ -51,7 +45,6 @@ fn show(parent: &gtk::Widget, name: &str, bytes: Vec<u8>) {
     content.set_content(Some(&video));
     let dialog = adw::Dialog::builder().title(name).content_width(720).content_height(520).child(&content).build();
     dialog.connect_closed(move |_| {
-        // Lets go of the decrypted file at once.
         media.pause();
         media.clear();
         video.set_media_stream(None::<&gtk::MediaStream>);
@@ -59,7 +52,6 @@ fn show(parent: &gtk::Widget, name: &str, bytes: Vec<u8>) {
     dialog.present(Some(parent));
 }
 
-/// Shows a picture big, in a window of its own; Escape closes it.
 pub fn view_picture(parent: Option<&gtk::Window>, texture: &gdk::Texture) {
     let picture = gtk::Picture::for_paintable(texture);
     picture.set_content_fit(gtk::ContentFit::Contain);

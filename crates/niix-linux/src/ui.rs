@@ -1,5 +1,3 @@
-//! Small pieces the screens share: where toasts go, boxes, labels that wrap, and questions.
-
 use std::cell::RefCell;
 
 use adw::prelude::*;
@@ -11,13 +9,10 @@ thread_local! {
     static TOASTS: RefCell<Option<adw::ToastOverlay>> = const { RefCell::new(None) };
 }
 
-/// Where toasts go; set by the window once it exists.
 pub fn set_toast_overlay(overlay: &adw::ToastOverlay) {
     TOASTS.with(|t| *t.borrow_mut() = Some(overlay.clone()));
 }
 
-/// A short message at the bottom of the window. Toasts show error messages and names, so their
-/// text is never read as markup.
 pub fn toast(message: &str) {
     TOASTS.with(|t| {
         if let Some(overlay) = t.borrow().as_ref() {
@@ -25,6 +20,10 @@ pub fn toast(message: &str) {
             overlay.add_toast(toast);
         }
     });
+}
+
+pub fn toast_failed(problem: &dyn std::fmt::Display) {
+    toast(&crate::res::sf("toast_failed", &[problem]));
 }
 
 pub fn vbox(spacing: i32) -> gtk::Box {
@@ -35,7 +34,6 @@ pub fn hbox(spacing: i32) -> gtk::Box {
     gtk::Box::new(gtk::Orientation::Horizontal, spacing)
 }
 
-/// The same margin all round.
 pub fn margins(widget: &impl IsA<gtk::Widget>, vertical: i32, horizontal: i32) {
     widget.set_margin_top(vertical);
     widget.set_margin_bottom(vertical);
@@ -43,7 +41,6 @@ pub fn margins(widget: &impl IsA<gtk::Widget>, vertical: i32, horizontal: i32) {
     widget.set_margin_end(horizontal);
 }
 
-/// A label that wraps, for explanations and message text.
 pub fn wrapping_label(text: &str, classes: &[&str]) -> gtk::Label {
     let label = gtk::Label::new(Some(text));
     label.set_wrap(true);
@@ -56,15 +53,12 @@ pub fn wrapping_label(text: &str, classes: &[&str]) -> gtk::Label {
     label
 }
 
-/// Removes every child of a box.
 pub fn clear(container: &gtk::Box) {
     while let Some(child) = container.first_child() {
         container.remove(&child);
     }
 }
 
-/// Asks a yes/no question. True only for the confirming button; closing the dialog any other
-/// way counts as no.
 pub async fn confirm(
     parent: &impl IsA<gtk::Widget>,
     heading: &str,
@@ -84,7 +78,6 @@ pub async fn confirm(
     dialog.choose_future(Some(parent)).await == "confirm"
 }
 
-/// A message with a single OK button.
 pub fn inform(parent: &impl IsA<gtk::Widget>, heading: &str, body: &str) {
     let dialog = adw::AlertDialog::new(Some(heading), Some(body));
     dialog.add_response("ok", &s("dialog_ok"));
@@ -93,7 +86,6 @@ pub fn inform(parent: &impl IsA<gtk::Widget>, heading: &str, body: &str) {
     dialog.present(Some(parent));
 }
 
-/// Shown when something can't be done, so a screen is never just empty.
 pub fn status_page(icon: &str, title: &str, description: &str) -> adw::StatusPage {
     adw::StatusPage::builder()
         .icon_name(icon)
@@ -102,7 +94,6 @@ pub fn status_page(icon: &str, title: &str, description: &str) -> adw::StatusPag
         .build()
 }
 
-/// A button with text, flat, its label at the start: an entry in a popover's list.
 pub fn menu_item(label: &str, destructive: bool) -> gtk::Button {
     let button = gtk::Button::with_label(label);
     button.add_css_class("flat");
@@ -115,9 +106,6 @@ pub fn menu_item(label: &str, destructive: bool) -> gtk::Button {
     button
 }
 
-/// Shows `items` in a popover pointing at (`x`, `y`) on `anchor`. Each is a label, whether it is
-/// destructive, and what it does.
-/// One entry of a popover menu: its label, whether it is destructive, and what it does.
 pub type MenuItem = (String, bool, Box<dyn Fn()>);
 
 pub fn popover_menu(anchor: &impl IsA<gtk::Widget>, x: f64, y: f64, items: Vec<MenuItem>) {
@@ -150,12 +138,10 @@ pub fn popover_menu(anchor: &impl IsA<gtk::Widget>, x: f64, y: f64, items: Vec<M
     popover.popup();
 }
 
-/// A small on/off setting that only the screens use, kept in a file of its own beside the data.
 pub fn flag(name: &str, default: bool) -> bool {
     std::fs::read_to_string(crate::util::data_dir().join(name)).map_or(default, |v| v.trim() == "1")
 }
 
-/// Stores a [`flag`].
 pub fn set_flag(name: &str, on: bool) {
     let dir = crate::util::data_dir();
     let _ = std::fs::create_dir_all(&dir);

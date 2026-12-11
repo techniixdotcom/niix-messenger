@@ -1,40 +1,25 @@
-//! Replies, deleting, searching, muting, profile pictures and handing on a group.
-//!
-//! A reply carries only the id of the message it answers; each side shows what it has under
-//! that id, or that the message isn't there. Deleting for everyone sends the message's id to
-//! everyone it went to, and to this account's other devices; it is honoured only from whoever
-//! wrote the message. A profile picture is a small square image sent to every accepted contact,
-//! and to this account's other devices, when it changes and when someone new is accepted.
-
 use prost::Message as _;
-use rusqlite::{Connection, OptionalExtension};
+use rusqlite::Connection;
 
 use super::{Contact, Content, Engine, EngineError, Event, Id, content, now_millis, proto, recipients, store, to_own};
+use crate::db::{drop_setting, get_setting, put_setting};
 use crate::store::{MessageState, NoticeKind};
 use crate::transport::Transport;
 
 const SETTING_PICTURE: &str = "profile.picture";
 
-/// This account's own picture.
 pub(super) fn own_picture(conn: &Connection) -> Option<Vec<u8>> {
-    conn.query_row("SELECT value FROM settings WHERE key = ?1", [SETTING_PICTURE], |r| r.get::<_, Vec<u8>>(0))
-        .optional()
-        .ok()
-        .flatten()
-        .filter(|p| !p.is_empty())
+    get_setting(conn, SETTING_PICTURE).ok().flatten().filter(|p| !p.is_empty())
 }
 
 fn set_own_picture(conn: &Connection, image: Option<&[u8]>) -> Result<(), EngineError> {
     match image {
-        Some(image) => super::put_setting(conn, SETTING_PICTURE, image),
-        None => {
-            conn.execute("DELETE FROM settings WHERE key = ?1", [SETTING_PICTURE])?;
-            Ok(())
-        }
+        Some(image) => put_setting(conn, SETTING_PICTURE, image)?,
+        None => drop_setting(conn, SETTING_PICTURE)?,
     }
+    Ok(())
 }
 
-/// Sends this account's picture, if it has one, to a contact's devices.
 pub(super) fn share_picture(conn: &Connection, contact: &Contact, now: i64) -> Result<(), EngineError> {
     let Some(image) = own_picture(conn) else { return Ok(()) };
     let payload = Content::of(content::Kind::Picture(proto::Picture { image })).encode_to_vec();
@@ -44,7 +29,6 @@ pub(super) fn share_picture(conn: &Connection, contact: &Contact, now: i64) -> R
     Ok(())
 }
 
-/// Takes in a contact's picture.
 pub(super) fn take_picture(
     conn: &Connection,
     contact: Option<&Contact>,
@@ -63,7 +47,6 @@ pub(super) fn take_picture(
     Ok(())
 }
 
-/// This account's picture, from another of its devices.
 pub(super) fn take_own_picture(
     conn: &Connection,
     picture: &proto::Picture,
@@ -80,7 +63,6 @@ pub(super) fn take_own_picture(
     Ok(())
 }
 
-/// Takes in a group's picture from one of its members, or from another device of this account.
 pub(super) fn take_group_picture(
     conn: &Connection,
     own: bool,
@@ -108,8 +90,6 @@ pub(super) fn take_group_picture(
     Ok(())
 }
 
-/// Deletes the message named in `delete`, if `writer` wrote it: a contact's id, or `None` for
-/// this account.
 pub(super) fn take_delete(
     conn: &Connection,
     writer: Option<Id>,
@@ -125,8 +105,8 @@ pub(super) fn take_delete(
     Ok(())
 }
 
+// ---- Engine ----
 impl<T: Transport> Engine<T> {
-    /// Sends a text that answers the message `reply_to` in the same chat.
     pub fn send_reply(&self, conversation: Id, body: &str, reply_to: Id) -> Result<Id, EngineError> {
         let wire = self.with(|s| {
             let found = store::message(s.db.connection(), reply_to)?.ok_or(EngineError::NotFound)?;
@@ -138,7 +118,6 @@ impl<T: Transport> Engine<T> {
         self.send_text_answering(conversation, body, Some(wire))
     }
 
-    /// Deletes a message from this device only.
     pub fn delete_message(&self, message: Id) -> Result<(), EngineError> {
         let conversation = self.with(|s| {
             let conn = s.db.connection();
@@ -151,8 +130,6 @@ impl<T: Transport> Engine<T> {
         Ok(())
     }
 
-    /// Deletes a message this account wrote, here and for everyone it went to. Their devices
-    /// delete it when the request reaches them.
     pub fn delete_for_everyone(&self, message: Id) -> Result<(), EngineError> {
         let conversation = self.with(|s| {
             super::sendable(&s.me)?;
@@ -170,7 +147,6 @@ impl<T: Transport> Engine<T> {
                 super::deliver_to(&tx, &s.me, target, None, &payload, now)?;
             }
             to_own(&tx, &s.me, &payload, now)?;
-            // Not sent yet: nothing more to send.
             tx.execute("DELETE FROM outbox WHERE message_id = ?1", [message])?;
             store::delete_message(&tx, message)?;
             tx.commit()?;
@@ -182,7 +158,6 @@ impl<T: Transport> Engine<T> {
         Ok(())
     }
 
-    /// Sends a failed text again, as a new message, and removes the failed one.
     pub fn send_again(&self, message: Id) -> Result<Id, EngineError> {
         let found = self.with(|s| store::message(s.db.connection(), message))?.ok_or(EngineError::NotFound)?;
         if !found.outgoing || found.state != MessageState::Failed || found.notice.is_some() {
@@ -201,7 +176,6 @@ impl<T: Transport> Engine<T> {
         Ok(sent)
     }
 
-    /// The messages of a chat that hold `query`, newest first.
     pub fn search(&self, conversation: Id, query: &str) -> Result<Vec<Id>, EngineError> {
         let query = query.trim();
         if query.is_empty() {
@@ -210,20 +184,16 @@ impl<T: Transport> Engine<T> {
         self.with(|s| Ok(store::search(s.db.connection(), conversation, query)?))
     }
 
-    /// Mutes a chat's notifications, or stops.
     pub fn set_muted(&self, conversation: Id, muted: bool) -> Result<(), EngineError> {
         self.with(|s| store::set_muted(s.db.connection(), conversation, muted))?;
         self.emit(Event::ContactsChanged);
         Ok(())
     }
 
-    /// True if a chat is muted.
     pub fn is_muted(&self, conversation: Id) -> bool {
         self.with(|s| store::is_muted(s.db.connection(), conversation)).unwrap_or(false)
     }
 
-    /// Sets this account's profile picture, a small square JPEG or PNG; `None` takes it away.
-    /// Every accepted contact, and this account's other devices, are sent it.
     pub fn set_picture(&self, image: Option<&[u8]>) -> Result<(), EngineError> {
         if image.is_some_and(|i| !store::is_picture(i)) {
             return Err(EngineError::Invalid("not a picture"));
@@ -250,18 +220,14 @@ impl<T: Transport> Engine<T> {
         Ok(())
     }
 
-    /// This account's profile picture.
     pub fn picture(&self) -> Option<Vec<u8>> {
         self.with(|s| own_picture(s.db.connection()))
     }
 
-    /// A contact's profile picture.
     pub fn contact_picture(&self, contact: Id) -> Option<Vec<u8>> {
         self.with(|s| store::picture(s.db.connection(), contact)).ok().flatten()
     }
 
-    /// Sets a group's picture, a small square JPEG or PNG; `None` takes it away. Anyone in the
-    /// group may, as anyone may rename it.
     pub fn set_group_picture(&self, conversation: Id, image: Option<&[u8]>) -> Result<(), EngineError> {
         if image.is_some_and(|i| !store::is_picture(i)) {
             return Err(EngineError::Invalid("not a picture"));
@@ -293,12 +259,10 @@ impl<T: Transport> Engine<T> {
         Ok(())
     }
 
-    /// A group's picture.
     pub fn group_picture(&self, conversation: Id) -> Option<Vec<u8>> {
         self.with(|s| store::group_picture(s.db.connection(), conversation)).ok().flatten()
     }
 
-    /// Hands the admin role of a group to another member. Only the admin may.
     pub fn make_admin(&self, conversation: Id, contact: Id) -> Result<(), EngineError> {
         let me = self.account();
         self.with(|s| {
@@ -329,18 +293,13 @@ impl<T: Transport> Engine<T> {
     }
 }
 
-/// A chat for a decoy account: who it is with, and its lines (true for the account's own),
-/// oldest first.
 pub struct DecoyChat<'a> {
-    /// The other person's name.
     pub name: &'a str,
-    /// The lines, oldest first; `true` for one this account wrote.
     pub lines: &'a [(bool, &'a str)],
 }
 
+// ---- Engine ----
 impl<T: Transport> Engine<T> {
-    /// Fills a new account with ordinary-looking chats, for the duress passcode: contacts at
-    /// addresses nobody holds, and messages that were never sent, dated over the past days.
     pub fn seed_decoy(&self, chats: &[DecoyChat<'_>]) -> Result<(), EngineError> {
         const DAY: i64 = 24 * 60 * 60 * 1000;
         self.with(|s| {

@@ -1,14 +1,9 @@
-//! A QR code on screen: dark on white whatever the theme, with the margin cameras need.
-
 use gtk::prelude::*;
 use niix_app::core::qr::Qr;
 use niix_app::i18n::tr;
 
-/// Light modules around the code, as the QR standard asks.
 const QUIET_ZONE: u32 = 4;
 
-/// A square widget `side` pixels wide showing `text` as a QR code, or `None` if the text can't
-/// be one.
 pub fn qr_widget(text: &str, side: i32) -> Option<gtk::Widget> {
     let qr = Qr::new(text)?;
     let area = gtk::DrawingArea::builder()
@@ -17,7 +12,6 @@ pub fn qr_widget(text: &str, side: i32) -> Option<gtk::Widget> {
         .halign(gtk::Align::Center)
         .valign(gtk::Align::Center)
         .build();
-    area.add_css_class("qr");
     area.update_property(&[gtk::accessible::Property::Label(&tr("QR code"))]);
     area.set_draw_func(move |_, cr, width, height| draw(&qr, cr, width, height));
     Some(area.upcast())
@@ -26,7 +20,6 @@ pub fn qr_widget(text: &str, side: i32) -> Option<gtk::Widget> {
 fn draw(qr: &Qr, cr: &gtk::cairo::Context, width: i32, height: i32) {
     let modules = qr.size.saturating_add(QUIET_ZONE.saturating_mul(2));
     let side = f64::from(width.min(height).max(0));
-    // Whole pixels per module, so every module is the same crisp size.
     let unit = (side / f64::from(modules.max(1))).floor().max(1.0);
     let drawn = unit * f64::from(modules);
     let left = ((f64::from(width) - drawn) / 2.0).floor();
@@ -50,11 +43,8 @@ fn draw(qr: &Qr, cr: &gtk::cairo::Context, width: i32, height: i32) {
     let _ = cr.fill();
 }
 
-/// The longest side a picture is shrunk to before looking for a code in it.
 const READ_SIDE: i32 = 1600;
 
-/// Reads the QR code in a picture file, such as a screenshot of someone's contact code.
-/// `None` if there is none, or the file isn't a picture.
 pub fn read_code(path: &std::path::Path) -> Option<String> {
     use gtk::gdk_pixbuf::{InterpType, Pixbuf};
     let (_, width, height) = Pixbuf::file_info(path)?;
@@ -65,7 +55,6 @@ pub fn read_code(path: &std::path::Path) -> Option<String> {
     let longest = picture.width().max(picture.height());
     if longest > READ_SIDE {
         let scale = f64::from(READ_SIDE) / f64::from(longest);
-        // The casts cannot truncate: both results are at most READ_SIDE.
         #[allow(clippy::cast_possible_truncation)]
         let (w, h) = ((f64::from(picture.width()) * scale) as i32, (f64::from(picture.height()) * scale) as i32);
         picture = picture.scale_simple(w.max(1), h.max(1), InterpType::Bilinear)?;
@@ -80,7 +69,6 @@ pub fn read_code(path: &std::path::Path) -> Option<String> {
         for x in 0..w {
             let at = y.checked_mul(stride)?.checked_add(x.checked_mul(channels)?)?;
             let rgb = pixels.get(at..at.checked_add(3)?)?;
-            // At most 255 * 1000: nothing can overflow.
             let luma = u32::from(*rgb.first()?)
                 .saturating_mul(299)
                 .saturating_add(u32::from(*rgb.get(1)?).saturating_mul(587))

@@ -8,9 +8,8 @@ import app.niix.R
 import com.google.android.material.appbar.MaterialToolbar
 import uniffi.niix_ffi.ContactInfo
 
-/** Everyone who's blocked, including requests that were blocked, and unblocking them. */
 class BlockedActivity : SecureActivity() {
-
+    // ---- Lifecycle ----
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_blocked)

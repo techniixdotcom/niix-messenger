@@ -1,13 +1,3 @@
-//! Wiping from afar.
-//!
-//! Off by default. The user can nominate contacts who may erase this device: each is told with
-//! a [`proto::WipeNomination`], so their device knows it may ask, and told again when it is
-//! taken back. A [`proto::Wipe`] is honoured only from a nominated, unblocked contact, over the
-//! Signal session, or from another device of this account: wiping one device can wipe the
-//! others too. Nothing is sent back: a refusal would let anyone guess, and a confirmation would
-//! prove the device exists. The app does the wiping when it hears [`Event::WipeRequested`], or on
-//! unlocking if the request waited in the locked inbox.
-
 use std::sync::atomic::Ordering;
 
 use prost::Message as _;
@@ -16,7 +6,6 @@ use rusqlite::Connection;
 use super::{Contact, Content, Engine, EngineError, Event, Id, Sender, content, now_millis, proto, store, to_own};
 use crate::transport::Transport;
 
-/// Takes in a nomination from a contact: whether they let this account wipe their device.
 pub(super) fn take_nomination(
     conn: &Connection,
     contact: Option<&Contact>,
@@ -29,13 +18,12 @@ pub(super) fn take_nomination(
     Ok(())
 }
 
-/// True if a wipe from `from` is to be honoured.
 pub(super) fn honoured(from: &Sender, contact: Option<&Contact>) -> bool {
     from.own || contact.is_some_and(|c| c.may_wipe && c.accepted && !c.blocked)
 }
 
+// ---- Engine ----
 impl<T: Transport> Engine<T> {
-    /// Lets a contact erase this device from afar, or stops letting them. They are told.
     pub fn set_may_wipe(&self, contact: Id, allowed: bool) -> Result<(), EngineError> {
         self.with(|s| {
             let conn = s.db.connection();
@@ -55,7 +43,6 @@ impl<T: Transport> Engine<T> {
         Ok(())
     }
 
-    /// Erases a contact's devices, if they nominated this account to.
     pub fn wipe_contact(&self, contact: Id) -> Result<(), EngineError> {
         self.with(|s| {
             let conn = s.db.connection();
@@ -73,8 +60,6 @@ impl<T: Transport> Engine<T> {
         Ok(())
     }
 
-    /// Asks this account's other devices to erase themselves, and tries for up to `within` to
-    /// reach them. Returns true if none is left waiting.
     pub async fn wipe_own_devices(&self, within: std::time::Duration) -> bool {
         let others = self.with(|s| {
             let conn = s.db.connection();
@@ -102,7 +87,6 @@ impl<T: Transport> Engine<T> {
         }
     }
 
-    /// True once a wipe from afar has been honoured: the app is to erase everything.
     pub fn wipe_requested(&self) -> bool {
         self.inner.wipe_requested.load(Ordering::Relaxed)
     }

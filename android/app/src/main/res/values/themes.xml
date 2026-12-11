@@ -1,9 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- The niixa look: dark glass with a thin edge in the theme's colour, that colour for what is
-         selected or on, and JetBrains Mono throughout. This base sets everything except the
-         colours, which come from attrs.xml; each theme below fills them in. DayNight, because the
-         Light theme runs the app in day mode and every other one in night mode (NiixTheme). -->
     <style name="Theme.Niix" parent="Theme.Material3.DayNight.NoActionBar">
         <item name="colorPrimary">?attr/niixPrimary</item>
         <item name="colorOnPrimary">?attr/niixOnPrimary</item>
@@ -18,8 +14,6 @@
         <item name="colorOnSurface">?attr/niixOnSurface</item>
         <item name="colorSurfaceVariant">?attr/niixSurfaceRaised</item>
         <item name="colorOnSurfaceVariant">?attr/niixOnSurfaceMuted</item>
-        <!-- Material3 draws menus, sheets, cards and switch tracks from these containers. All
-             glass, so nothing comes out in Material's default tinted grey. -->
         <item name="colorSurfaceContainerLowest">?attr/niixBg</item>
         <item name="colorSurfaceContainerLow">?attr/niixSurfaceVariant</item>
         <item name="colorSurfaceContainer">?attr/niixSurface</item>
@@ -36,9 +30,6 @@
         <item name="android:fontFamily">@font/jetbrains_mono</item>
         <item name="fontFamily">@font/jetbrains_mono</item>
 
-        <!-- Material's type scale names its own typeface, so screen titles, buttons and dialog
-             titles ignored the font above and came out in the system sans-serif. Each role is
-             re-pointed at JetBrains Mono, keeping Material's sizes. -->
         <item name="textAppearanceDisplayLarge">@style/TextAppearance.Niix.DisplayLarge</item>
         <item name="textAppearanceDisplayMedium">@style/TextAppearance.Niix.DisplayMedium</item>
         <item name="textAppearanceDisplaySmall">@style/TextAppearance.Niix.DisplaySmall</item>
@@ -55,9 +46,6 @@
         <item name="textAppearanceLabelMedium">@style/TextAppearance.Niix.LabelMedium</item>
         <item name="textAppearanceLabelSmall">@style/TextAppearance.Niix.LabelSmall</item>
 
-        <!-- Every dialog is built with MaterialAlertDialogBuilder (through niixDialog), which
-             reads this overlay. AppCompat's dialog theme stays set for anything the platform
-             builds itself. -->
         <item name="materialAlertDialogTheme">@style/ThemeOverlay.Niix.MaterialAlertDialog</item>
         <item name="bottomSheetDialogTheme">@style/ThemeOverlay.Niix.BottomSheetDialog</item>
         <item name="android:alertDialogTheme">@style/Theme.Niix.Dialog</item>
@@ -67,9 +55,6 @@
         <item name="materialButtonStyle">@style/Widget.Niix.Button</item>
     </style>
 
-    <!-- The default button, as on niixa.org: an outline and text in the theme's colour. Filled
-         colour is kept for icons and the passcode keypad's go key, where contrast matters less
-         than for ordinary button labels. -->
     <style name="Widget.Niix.Button" parent="Widget.Material3.Button.OutlinedButton">
         <item name="strokeColor">?attr/niixPrimary</item>
         <item name="strokeWidth">1dp</item>
@@ -153,9 +138,6 @@
         <item name="android:textFontWeight">500</item>
     </style>
 
-    <!-- Dialogs: glass with an edge in the theme's colour (the background comes from niixDialog),
-         JetBrains Mono, the theme's colour for the action that proceeds and muted for the one that backs out. Destructive
-         confirmations turn their button red with showDestructive. -->
     <style name="Base.ThemeOverlay.Niix.MaterialAlertDialog" parent="ThemeOverlay.Material3.MaterialAlertDialog">
         <item name="android:backgroundDimAmount">0.6</item>
         <item name="colorSurface">?attr/niixSurface</item>
@@ -172,10 +154,8 @@
         <item name="buttonBarNeutralButtonStyle">@style/Widget.Niix.DialogButton.Muted</item>
     </style>
 
-    <!-- Android 12 and later also blur the screen behind; see values-v31. -->
     <style name="ThemeOverlay.Niix.MaterialAlertDialog" parent="Base.ThemeOverlay.Niix.MaterialAlertDialog" />
 
-    <!-- Bottom sheets: the same glass and dim as dialogs. -->
     <style name="Base.ThemeOverlay.Niix.BottomSheetDialog" parent="ThemeOverlay.Material3.BottomSheetDialog">
         <item name="android:backgroundDimAmount">0.5</item>
         <item name="bottomSheetStyle">@style/Widget.Niix.BottomSheet</item>
@@ -196,9 +176,6 @@
         <item name="android:textColor">?attr/niixOnSurfaceMuted</item>
     </style>
 
-    <!-- Colours only, for dialogs the platform builds itself. It must not set alertDialogStyle
-         to a Material style: AppCompat inflates that expecting attributes a Material3 dialog style
-         does not define, which once crashed every dialog in the app. -->
     <style name="Theme.Niix.Dialog" parent="Theme.Material3.DayNight.Dialog.Alert">
         <item name="android:colorBackground">?attr/niixSurface</item>
         <item name="colorSurface">?attr/niixSurface</item>
@@ -216,8 +193,6 @@
         <item name="android:popupBackground">@drawable/popup_background</item>
     </style>
 
-
-    <!-- Pink, as on niixa.org. White on pink is 3.8:1, so pink is for outlines, text and icons; pink on black is 5.5:1. -->
     <style name="Theme.Niix.Pink" parent="Theme.Niix">
         <item name="niixBg">#000000</item>
         <item name="niixSurface">#121218</item>
@@ -244,7 +219,6 @@
         <item name="niixGlass">#CC121218</item>
     </style>
 
-    <!-- Green, the same as Session's. Bright enough that anything filled with it needs black text. -->
     <style name="Theme.Niix.Green" parent="Theme.Niix">
         <item name="niixBg">#000000</item>
         <item name="niixSurface">#121218</item>
@@ -271,7 +245,6 @@
         <item name="niixGlass">#CC121218</item>
     </style>
 
-    <!-- Orange, with black text on anything filled with it, like green. -->
     <style name="Theme.Niix.Orange" parent="Theme.Niix">
         <item name="niixBg">#000000</item>
         <item name="niixSurface">#121218</item>
@@ -298,8 +271,6 @@
         <item name="niixGlass">#CC121218</item>
     </style>
 
-    <!-- Royal blue. Darker than the others, so its edges and the wash behind selected things are
-         stronger, or they would barely show on black. -->
     <style name="Theme.Niix.RoyalBlue" parent="Theme.Niix">
         <item name="niixBg">#000000</item>
         <item name="niixSurface">#121218</item>
@@ -326,7 +297,6 @@
         <item name="niixGlass">#CC121218</item>
     </style>
 
-    <!-- Dark: white on black, with no colour at all. -->
     <style name="Theme.Niix.Dark" parent="Theme.Niix">
         <item name="niixBg">#000000</item>
         <item name="niixSurface">#121218</item>
@@ -353,8 +323,6 @@
         <item name="niixGlass">#CC121218</item>
     </style>
 
-    <!-- Light: black on white. The only day-mode theme, so system bars get dark icons, and the
-         danger red is darkened to stay readable on white. -->
     <style name="Theme.Niix.Light" parent="Theme.Niix">
         <item name="niixBg">#FFFFFF</item>
         <item name="niixSurface">#F4F4F6</item>

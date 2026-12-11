@@ -10,10 +10,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/**
- * Shows a profile photo full screen. The viewer opens files, so the photo is written to the cache
- * first; the viewer deletes it again when it closes.
- */
 fun AppCompatActivity.showPhotoLarge(photo: Bitmap) {
     lifecycleScope.launch {
         val file = withContext(Dispatchers.IO) {

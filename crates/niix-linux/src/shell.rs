@@ -1,7 +1,3 @@
-//! The application: one window, which shows setup, the lock screen, device linking or the chats,
-//! and which hides rather than quits when closed, so messages keep arriving. Quitting is in the
-//! menu.
-
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -24,26 +20,16 @@ thread_local! {
     static QUITTING: Cell<bool> = const { Cell::new(false) };
 }
 
-/// The shortest passcode NiiX asks for when one is chosen, in characters, as it always has.
 pub const MIN_PASSCODE_LENGTH: usize = 8;
-/// The shortest passcode tried at the lock screen: passcodes made before the minimum was
-/// raised still open.
 const MIN_UNLOCK_LENGTH: usize = 6;
 
-/// How often the inactivity wipe is checked while NiiX keeps running.
 const INACTIVITY_CHECK: Duration = Duration::from_secs(15 * 60);
-/// How often the auto-lock looks.
 const AUTO_LOCK_CHECK: Duration = Duration::from_secs(10);
-/// Locks a minute after the window is closed to the background.
 const HIDDEN_TIMEOUT: Duration = Duration::from_secs(60);
-/// Locks five minutes after the window was last in front.
 const INACTIVE_TIMEOUT: Duration = Duration::from_secs(5 * 60);
-/// Screens not shown any more are dropped after this.
 const STACK_CLEANUP: Duration = Duration::from_millis(600);
-/// The file that says the background notice was shown.
 const NOTICE_FILE: &str = "background-notice-shown";
 
-/// Quits for real: the window closes rather than going to the background, and NiiX stops.
 pub fn quit(application: &adw::Application) {
     QUITTING.with(|q| q.set(true));
     for window in application.windows() {
@@ -52,22 +38,16 @@ pub fn quit(application: &adw::Application) {
     application.quit();
 }
 
-/// The app's one window, and what is in it.
 pub struct Shell {
-    /// The application layer.
     pub app: Arc<App>,
-    /// The window.
     pub window: adw::ApplicationWindow,
     stack: gtk::Stack,
-    /// Notifications.
     pub notifier: Notifier,
     tray: Tray,
     in_tray: Cell<bool>,
     main: RefCell<Option<Rc<MainPage>>>,
     unlock: RefCell<Option<Rc<UnlockPage>>>,
-    /// A call rings while NiiX is locked.
     locked_ringing: Cell<bool>,
-    /// Unlocking was asked for while it rang: the call is answered once unlocked.
     answer_after_unlock: Cell<bool>,
     ringer: RefCell<Option<Ringer>>,
     hidden_since: Cell<Option<Instant>>,
@@ -75,8 +55,8 @@ pub struct Shell {
     shown: Cell<u64>,
 }
 
+// ---- Shell ----
 impl Shell {
-    /// Builds the window and shows whatever the app's state calls for.
     pub fn new(application: &adw::Application, app: Arc<App>) -> Rc<Self> {
         let window = adw::ApplicationWindow::builder()
             .application(application)
@@ -117,16 +97,12 @@ impl Shell {
         shell.auto_lock();
         shell.check_inactivity();
         shell.hide_when_minimised();
-        // Closing the window leaves NiiX running, the way the phone app keeps its service, so
-        // messages still arrive; it says so the first time. This handler is also what keeps the
-        // shell alive for as long as its window: everything else holds it weakly.
         let keep = Rc::clone(&shell);
         shell.window.connect_close_request(move |window| {
             if QUITTING.with(Cell::get) {
                 keep.close_main();
                 return glib::Propagation::Proceed;
             }
-            // "Keep running in the tray" off: closing the window quits.
             if !keep.app.prefs().close_to_tray {
                 keep.quit();
                 return glib::Propagation::Stop;
@@ -158,7 +134,6 @@ impl Shell {
                     engine.end_call(call.id);
                 }
             }
-            // A call ringing while locked isn't a call yet; it's declined at the doorbell.
             shell.app.decline_locked_call();
         });
         action("answer-call", |shell| {
@@ -168,7 +143,6 @@ impl Shell {
                     main.answer_call();
                 }
             } else {
-                // Picked up as soon as the passcode is in; the lock screen says so.
                 shell.answer_after_unlock.set(true);
             }
         });
@@ -186,12 +160,10 @@ impl Shell {
         application.set_accels_for_action("app.lock", &["<Control>l"]);
     }
 
-    /// Shows the window.
     pub fn present(&self) {
         self.window.present();
     }
 
-    /// Tells the user once that closing the window didn't quit NiiX.
     fn background_notice(&self) {
         let marker = crate::util::data_dir().join(NOTICE_FILE);
         if marker.exists() {
@@ -206,8 +178,6 @@ impl Shell {
         application.send_notification(Some("background"), &notification);
     }
 
-    /// While locked, says that something arrived, and nothing more: what it is can't be known
-    /// until unlocking, and notifications are kept by the desktop.
     fn follow_locked_arrivals(self: &Rc<Self>) {
         let (tx, rx) = async_channel::unbounded::<()>();
         let arrived = self.app.arrived_while_locked();
@@ -230,8 +200,6 @@ impl Shell {
         });
     }
 
-    /// A call ringing while NiiX is locked: it rings and says a call is coming in, and nothing
-    /// more until the passcode is entered.
     fn follow_locked_ringing(self: &Rc<Self>) {
         let (tx, rx) = async_channel::unbounded::<bool>();
         let mut ringing = self.app.ringing_while_locked();
@@ -262,27 +230,21 @@ impl Shell {
         });
     }
 
-    /// Rings, if it isn't already.
     pub fn start_ringing(&self) {
         let mut ringer = self.ringer.borrow_mut();
         if ringer.is_none() {
-            *ringer = Ringer::start(true);
+            *ringer = Ringer::start();
         }
     }
 
-    /// Stops ringing.
     pub fn stop_ringing(&self) {
         self.ringer.borrow_mut().take();
     }
 
-    /// True while a call rings behind the lock.
     pub fn locked_ringing(&self) -> bool {
         self.locked_ringing.get()
     }
 
-    /// Locks NiiX by itself when it has a passcode: a minute after its window is closed to the
-    /// background, and five minutes after the window was last in front. A call in progress holds
-    /// it for as long as it lasts.
     fn auto_lock(self: &Rc<Self>) {
         let shell = Rc::downgrade(self);
         self.window.connect_is_active_notify(move |window| {
@@ -290,7 +252,6 @@ impl Shell {
                 && window.is_active()
             {
                 shell.record_use();
-                // Coming back to an open chat reads what arrived meanwhile.
                 let main = shell.main.borrow().clone();
                 if let Some(main) = main {
                     main.reload_open_chat();
@@ -340,8 +301,6 @@ impl Shell {
         self.lock_now();
     }
 
-    /// The inactivity wipe, checked while NiiX keeps running as well as when it starts: a
-    /// computer left with NiiX open but locked has to be erased on time too.
     fn check_inactivity(self: &Rc<Self>) {
         let shell = Rc::downgrade(self);
         glib::timeout_add_local(INACTIVITY_CHECK, move || {
@@ -383,14 +342,10 @@ impl Shell {
         });
     }
 
-    /// Offers "Lock now" in the tray while there is something to lock.
     pub fn update_tray(&self) {
         self.tray.set_lockable(self.app.has_passcode() && self.app.stage() == Stage::Open);
     }
 
-    /// Minimised with a tray to go to: the window leaves the taskbar and stays in the tray. Only
-    /// where the desktop tells a window it was minimised, which X11 does and most Wayland
-    /// desktops don't; there, closing the window is the way to the background.
     fn hide_when_minimised(self: &Rc<Self>) {
         let shell = Rc::downgrade(self);
         self.window.connect_realize(move |window| {
@@ -404,7 +359,6 @@ impl Shell {
                     && shell.window.is_visible()
                     && !QUITTING.with(Cell::get)
                 {
-                    // Not from inside the notification: the surface is still changing state.
                     let weak = Rc::downgrade(&shell);
                     glib::idle_add_local_once(move || {
                         if let Some(shell) = weak.upgrade() {
@@ -416,7 +370,6 @@ impl Shell {
         });
     }
 
-    /// Picks the first screen: setup, the lock screen, or straight in without a passcode.
     pub fn show_start(self: &Rc<Self>) {
         match self.app.stage() {
             Stage::New => self.show_onboarding(),
@@ -440,14 +393,12 @@ impl Shell {
         }
     }
 
-    /// Stops the chats screen's work before another screen replaces it.
     fn close_main(&self) {
         if let Some(main) = self.main.borrow_mut().take() {
             main.dispose();
         }
     }
 
-    /// First start, or after a wipe.
     pub fn show_onboarding(self: &Rc<Self>) {
         self.unlock.borrow_mut().take();
         self.close_main();
@@ -472,8 +423,6 @@ impl Shell {
         self.show(&page, "link");
     }
 
-    /// Everything after the database is open: the link screen if this computer is waiting to
-    /// join an account, otherwise the chats.
     pub fn after_unlock(self: &Rc<Self>) {
         let Some(engine) = self.app.engine() else {
             self.show_start();
@@ -489,13 +438,11 @@ impl Shell {
         self.show(&page.widget(), "main");
         *self.main.borrow_mut() = Some(page);
         self.update_tray();
-        // Unlocked to answer the call that rang: it is answered as it comes through.
         if self.answer_after_unlock.replace(false) || self.locked_ringing.get() {
             self.app.answer_next_call();
         }
     }
 
-    /// Locks now, if there is a passcode to come back with.
     pub fn lock_now(self: &Rc<Self>) {
         if !self.app.has_passcode() || self.app.stage() != Stage::Open {
             return;
@@ -514,7 +461,6 @@ impl Shell {
         });
     }
 
-    /// After a wipe, here or from afar.
     pub fn wiped(self: &Rc<Self>) {
         self.notifier.withdraw_all();
         self.close_main();
@@ -523,7 +469,6 @@ impl Shell {
         self.show_onboarding();
     }
 
-    /// Quits: notifications go, and NiiX stops.
     pub fn quit(self: &Rc<Self>) {
         self.notifier.withdraw_all();
         self.stop_ringing();
@@ -542,7 +487,6 @@ impl Shell {
         self.stack.set_visible_child_name(name);
         let generation = self.shown.get().wrapping_add(1);
         self.shown.set(generation);
-        // Screens that aren't shown any more are dropped, so nothing they hold stays in memory.
         let shell = Rc::downgrade(self);
         glib::timeout_add_local_once(STACK_CLEANUP, move || {
             let Some(shell) = shell.upgrade() else { return };
@@ -561,7 +505,6 @@ impl Shell {
     }
 }
 
-/// A window that only says what went wrong starting up.
 pub fn fatal(application: &adw::Application, problem: &str) {
     let window =
         adw::ApplicationWindow::builder().application(application).title(s("app_name")).default_width(520).build();
@@ -576,7 +519,6 @@ fn problem_page(problem: &str) -> gtk::Widget {
     view.upcast()
 }
 
-/// A spinner and one line, while something slow happens before any screen can show.
 fn loading_page(message: &str) -> gtk::Widget {
     let column = vbox(18);
     column.set_valign(gtk::Align::Center);
@@ -619,8 +561,6 @@ fn scrolling_clamp(content: &impl IsA<gtk::Widget>, width: i32) -> gtk::Widget {
     view.upcast()
 }
 
-/// First start: a new account here, or this computer joining the account on the phone. The
-/// passcode and duress passcode work as on the phone, and are this device's own either way.
 fn onboarding_page(shell: &Rc<Shell>) -> gtk::Widget {
     let content = vbox(18);
     content.append(&brand_header(&s("onboarding_subtitle")));
@@ -733,7 +673,6 @@ fn onboarding_page(shell: &Rc<Shell>) -> gtk::Widget {
     scrolling_clamp(&content, 480)
 }
 
-/// Sets the account up, one line of the console per step, each saying why if it failed.
 async fn create_account(
     shell: &Rc<Shell>,
     console: &gtk::Box,
@@ -759,8 +698,6 @@ async fn create_account(
         let decoy = shown_name;
         let stored = step(console, "step_duress", move || app.set_duress(Some((&duress, &decoy)))).await;
         if !stored {
-            // An account the user believes has a duress passcode, but doesn't, is worse than
-            // none: start again.
             let app = Arc::clone(&shell.app);
             let _ = gio::spawn_blocking(move || app.wipe()).await;
             return false;
@@ -772,7 +709,6 @@ async fn create_account(
     true
 }
 
-/// One step of setting up: a line, done off the UI thread, then marked done or failed.
 async fn step(console: &gtk::Box, label: &str, work: impl FnOnce() -> Result<(), AppError> + Send + 'static) -> bool {
     let line = gtk::Label::new(Some(&format!("{} …", s(label))));
     line.set_xalign(0.0);
@@ -795,7 +731,6 @@ async fn step(console: &gtk::Box, label: &str, work: impl FnOnce() -> Result<(),
     }
 }
 
-/// The lock screen. Failed attempts slow down as on the phone.
 pub struct UnlockPage {
     widget: gtk::Widget,
     entry: gtk::PasswordEntry,
@@ -806,6 +741,7 @@ pub struct UnlockPage {
     countdown: Cell<u64>,
 }
 
+// ---- UnlockPage ----
 impl UnlockPage {
     fn new(shell: &Rc<Shell>) -> Rc<Self> {
         let content = vbox(18);
@@ -858,7 +794,6 @@ impl UnlockPage {
         page
     }
 
-    /// A call is ringing behind the lock: say so, and offer to decline. Unlocking answers it.
     pub fn set_ringing(&self, ringing: bool) {
         self.ring_box.set_visible(ringing);
     }
@@ -868,7 +803,6 @@ impl UnlockPage {
             return;
         }
         let text = self.entry.text().to_string();
-        // Unlocking while it rings is answering: the call is picked up once it can be read.
         if shell.locked_ringing.get() {
             shell.answer_after_unlock.set(true);
         }
@@ -943,13 +877,10 @@ impl UnlockPage {
     }
 }
 
-/// A wait in seconds, or in minutes once it's a minute or more.
 fn wait_text(seconds: u64) -> String {
     if seconds < 60 { sf("duration_seconds", &[&seconds]) } else { sf("duration_minutes", &[&seconds.div_ceil(60)]) }
 }
 
-/// Joining the phone's account: a QR code for the phone to scan in Settings › Linked devices.
-/// The code needs this computer's onion address reachable, so it appears once Tor is up.
 fn link_page(shell: &Rc<Shell>) -> gtk::Widget {
     let content = vbox(18);
     content.append(&brand_header(&s("link_title")));
@@ -974,7 +905,6 @@ fn link_page(shell: &Rc<Shell>) -> gtk::Widget {
         let Some(shell) = weak.upgrade() else { return };
         let Some(engine) = shell.app.engine() else { return };
         finished.set(true);
-        // Backing out means using this computer on its own: it becomes an account of its own.
         let name = s("default_username");
         let weak = Rc::downgrade(&shell);
         glib::spawn_future_local(async move {

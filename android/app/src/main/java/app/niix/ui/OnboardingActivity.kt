@@ -2,7 +2,6 @@ package app.niix.ui
 
 import android.content.Intent
 import android.os.Bundle
-import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import app.niix.ConnectionService
@@ -16,13 +15,13 @@ import kotlinx.coroutines.withContext
 import uniffi.niix_ffi.Stage
 
 class OnboardingActivity : AppCompatActivity() {
-
     private lateinit var console: ConsoleLog
     private lateinit var create: MaterialButton
     private lateinit var link: MaterialButton
     private lateinit var fields: List<TextInputEditText>
     private var keyboard: NiixKeyboardController? = null
 
+    // ---- Lifecycle ----
     override fun onCreate(savedInstanceState: Bundle?) {
         useNiixTheme()
         super.onCreate(savedInstanceState)
@@ -37,14 +36,10 @@ class OnboardingActivity : AppCompatActivity() {
         create = findViewById(R.id.onboard_create)
         fields = listOf(R.id.onboard_username, R.id.onboard_passcode, R.id.onboard_confirm, R.id.onboard_duress).map { findViewById(it) }
         link = findViewById(R.id.onboard_link)
-        // The name on NiiX's own keyboard unless the phone's was chosen; the passcodes always on
-        // NiiX's number pad, so no other app's keyboard ever sees them.
         keyboard = NiixKeyboardController(this, findViewById(R.id.keyboard_panel)).apply {
             fields.forEachIndexed { index, field -> attach(field, digits = index > 0) }
         }
         create.setOnClickListener { submit(linking = false) }
-        // Linking replaces this device's identity with the account's, so there's no name to pick:
-        // it comes from the account. The passcode is still this device's own.
         link.setOnClickListener { submit(linking = true) }
         if (core == null) {
             console.step(getString(R.string.step_setup_device))
@@ -84,8 +79,6 @@ class OnboardingActivity : AppCompatActivity() {
             toast(getString(R.string.duress_invalid)); return
         }
 
-        // Setup takes a few seconds and can't be run twice: the second attempt would find a
-        // half-made account and fail. So everything is disabled until it's done.
         setBusy(true)
         console.clear()
         lifecycleScope.launch {
@@ -112,8 +105,6 @@ class OnboardingActivity : AppCompatActivity() {
         if (duress.isNotEmpty()) {
             val stored = step(R.string.step_duress) { core.setDuress(duress, name) }
             if (!stored) {
-                // An account the user believes has a duress passcode, but doesn't, is worse than
-                // none: start again.
                 withContext(Dispatchers.Default) { runCatching { core.wipe() } }
                 return false
             }
@@ -124,7 +115,6 @@ class OnboardingActivity : AppCompatActivity() {
         return true
     }
 
-    /** Runs [work] off the main thread as one console line, which says why if it fails. */
     private suspend fun step(label: Int, work: () -> Unit): Boolean {
         console.step(getString(label))
         val problem = withContext(Dispatchers.Default) { runCatching(work).exceptionOrNull() }
@@ -139,10 +129,8 @@ class OnboardingActivity : AppCompatActivity() {
         fields.forEach { it.isEnabled = !busy }
     }
 
-    private fun toast(message: String) = Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
-
+    // ---- Constants ----
     companion object {
-        /** The shortest passcode, in digits, as NiiX has always asked for. */
         const val MIN_PASSCODE_LENGTH = 8
     }
 }

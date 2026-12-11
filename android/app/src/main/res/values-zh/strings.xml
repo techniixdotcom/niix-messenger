@@ -44,9 +44,7 @@
     <string name="console_incorrect">密码错误</string>
     <string name="step_setup_passcode">从密码派生密钥（Argon2id，64 MiB）并创建加密数据库</string>
     <string name="step_setup_device">创建加密数据库</string>
-    <string name="step_profile">保存个人资料</string>
     <string name="step_duress">设置胁迫密码（Argon2id）</string>
-    <string name="step_keys">生成身份密钥和 Kyber-1024 预密钥</string>
     <string name="step_ready">完成，Tor 正在后台连接</string>
     <string name="step_unlock">派生密钥（Argon2id，64 MiB）并打开数据库</string>
     <string name="step_open">打开加密数据库</string>
@@ -57,7 +55,6 @@
     <string name="hint_duress_optional">胁迫密码（可选）</string>
     <string name="duress_invalid">胁迫密码至少需要 6 位数字，且不能与密码相同</string>
     <string name="no_messages">还没有消息</string>
-    <string name="message_deleted">此消息已删除</string>
     <string name="attachment_label">[附件]</string>
     <string name="menu_my_code">我的二维码</string>
     <string name="menu_block">屏蔽联系人</string>
@@ -109,7 +106,6 @@
     <string name="setting_remote_wipe_on">已开启。%1$d 位指定联系人可以清除此设备。</string>
     <string name="remote_wipe_title">远程清除</string>
     <string name="remote_wipe_explain">开启后，你指定的联系人可以远程清除此设备。\n\n只有你指定的联系人有此权限，被指定时对方会收到通知。撤销立即生效。\n\n不会返回任何回执，所以发送者无法知道清除是否执行，甚至无法知道这台设备是否存在。</string>
-    <string name="remote_wipe_enable">开启</string>
     <string name="remote_wipe_disable">关闭</string>
     <string name="toast_verify_no_identity">暂时无法验证。请先与该联系人互发一条消息。</string>
     <string name="remote_wipe_about">工作原理…</string>
@@ -118,7 +114,6 @@
     <string name="remote_wipe_send_body">将请求 %1$s 清除其设备上的所有数据。\n\n此操作无法撤销，你也不会收到确认：被清除的设备看起来和关机的设备一模一样。</string>
     <string name="remote_wipe_send_confirm">发送清除请求</string>
     <string name="remote_wipe_sent">请求已发送。按设计不会有任何确认。</string>
-    <string name="remote_wipe_no_identity">请先与该联系人互发一条消息，这样授权才能绑定到对方的身份。</string>
     <string name="remote_wipe_nominate">指定联系人…</string>
     <string name="remote_wipe_manage">已指定的联系人…</string>
     <string name="remote_wipe_none_nominated">还没有指定联系人</string>
@@ -271,7 +266,6 @@
     <string name="group_add_members">添加成员</string>
     <string name="group_promote">设为管理员</string>
     <string name="group_remove">移出群组</string>
-    <string name="group_not_admin">只有群管理员可以这样做</string>
     <string name="group_no_candidates">没有其他可添加的联系人</string>
     <string name="group_leave">退出群组</string>
     <string name="group_leave_desc">从此设备删除该群组及其消息</string>
@@ -312,15 +306,6 @@
     <string name="enable_passcode_title">设置密码</string>
     <string name="error_unknown">未知错误</string>
     <string name="update_no_changelog">（没有更新说明）</string>
-    <string name="install_err_missing">下载的更新不存在或为空。</string>
-    <string name="install_err_start">无法开始安装：%1$s</string>
-    <string name="install_cancelled">安装已取消。</string>
-    <string name="install_blocked">Android 阻止了安装%1$s。部分手机需要在 设置 › 应用 › 特殊访问权限 中允许本应用安装未知应用。</string>
-    <string name="install_conflict">此更新与已安装的版本冲突%1$s。这通常表示它的签名密钥与设备上的应用不同，Android 永远不会把它当作更新接受。请先在设置中导出备份，然后卸载并重新安装，之后更新就能正常进行。</string>
-    <string name="install_incompatible">此更新与本设备不兼容%1$s。</string>
-    <string name="install_invalid">Android 认为更新文件无效%1$s。版本号不高于已安装版本时通常会这样。</string>
-    <string name="install_storage">存储空间不足，无法安装更新%1$s。</string>
-    <string name="install_failed">安装失败（代码 %1$d）%2$s。</string>
     <string name="onboarding_link">关联到已有账号</string>
     <string name="link_title">关联此设备</string>
     <string name="link_waiting_network">正在连接 Tor…</string>
@@ -341,7 +326,6 @@
     <string name="devices_linked">设备已关联</string>
     <string name="devices_not_link_code">这不是关联码。请扫描新设备上显示的码。</string>
     <string name="devices_too_many">此账号已在 %1$d 台设备上</string>
-    <string name="devices_unreachable">无法连接新设备。请保持其二维码在屏幕上，然后重试。</string>
     <string name="scan_link_prompt">扫描新设备上的码</string>
     <string name="devices_join">将此设备关联到另一个账号</string>
     <string-array name="decoy_names">
@@ -399,7 +383,6 @@
     <string name="stopped_notice_dismiss">暂不</string>
     <string name="setting_announce_online">重新上线时通知联系人</string>
     <string name="setting_announce_online_desc">重新连接后，联系人会收到一条极小的消息，他们的手机便会立即发送等待你的内容。默认关闭：这会让他们知道你何时上线。</string>
-    <string name="install_samsung_auto_blocker">在三星手机上，这通常是“自动拦截器”造成的，它只允许来自 Galaxy Store 和 Play Store 的应用。请在 设置 › 安全和隐私 › 自动拦截器 中关闭它，完成更新后可再打开。</string>
     <string name="inactivity_wipe_after">%1$s未使用后</string>
     <plurals name="duration_days">
         <item quantity="other">%1$d 天</item>
@@ -427,7 +410,6 @@
     <string name="attachment_kind_audio">音频</string>
     <string name="certificate_unknown">未知</string>
 
-    <!-- Voice calls -->
     <string name="menu_voice_call">语音通话</string>
     <string name="menu_calls_allow">允许语音通话</string>
     <string name="menu_calls_stop">停止允许语音通话</string>
@@ -437,11 +419,9 @@
     <string name="calls_allowed_toast">已允许通话。对方也允许后即可通话。</string>
     <string name="calls_stopped_toast">已停止通话</string>
     <string name="calls_need_verification">只能与已验证安全码的联系人进行语音通话。请先与对方核对安全码。</string>
-    <string name="calls_waiting">%1$s 还没有允许与你通话</string>
     <string name="calls_unavailable">此聊天暂时无法通话</string>
     <string name="call_status_calling">正在呼叫…</string>
     <string name="call_status_incoming">来电</string>
-    <string name="call_status_connecting">正在连接…</string>
     <string name="call_ended">通话已结束</string>
     <string name="call_declined">已拒绝</string>
     <string name="call_busy">忙线</string>
@@ -464,10 +444,8 @@
     <string name="call_safety_hint">互相读出这串数字。如果一致，说明中间没有人。</string>
     <string name="call_hidden_name">NiiX 通话</string>
     <string name="notif_calls_channel">通话</string>
-    <string name="notif_call_ongoing_channel">正在进行的通话</string>
     <string name="notif_incoming_call">来电</string>
     <string name="notif_missed_call">未接来电</string>
-    <string name="notif_call_in_progress">通话中</string>
     <string name="call_ring_title">让来电正常响铃</string>
     <string name="call_ring_full_screen">要让来电一直显示在屏幕上，直到你接听或拒绝，NiiX 需要显示全屏通知的权限。没有该权限时，Android 会在几秒后隐藏来电，但它仍会在通知栏中继续响铃。\n\n请在下一个界面为 NiiX 开启全屏通知。</string>
     <string name="call_ring_notifications_off">NiiX 的通知已关闭，因此来电无法响铃。请开启通知以便接听来电。</string>

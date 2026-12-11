@@ -16,7 +16,6 @@
             android:orientation="vertical"
             android:background="?attr/niixBg">
 
-            <!-- Wordmark centred with the buttons either side, your picture centred below it. -->
             <FrameLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -41,8 +40,6 @@
                     android:text="@string/app_name"
                     android:textSize="22sp" />
 
-                <!-- Wipe, on the opposite side from settings so you can't hit it reaching for
-                     them. -->
                 <ImageView
                     android:id="@+id/action_wipe"
                     android:layout_width="40dp"
@@ -69,8 +66,6 @@
                 android:contentDescription="@string/settings_cat_profile"
                 android:text="?" />
 
-            <!-- Pull down to retry sending and check for messages. Only wraps the list, so the
-                 header and contacts drawer don't trigger it. -->
             <androidx.swiperefreshlayout.widget.SwipeRefreshLayout
                 android:id="@+id/home_refresh"
                 android:layout_width="match_parent"

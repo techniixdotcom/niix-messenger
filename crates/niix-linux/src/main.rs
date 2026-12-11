@@ -1,9 +1,3 @@
-//! NiiX for Linux.
-//!
-//! A thin shell: every decision about keys, storage and messaging is made in the shared core.
-//! What is here is windows, and the one thing only the desktop can supply, the device secret
-//! from the keyring.
-
 mod autostart;
 mod call_audio;
 mod call_banner;
@@ -33,11 +27,9 @@ use std::sync::Arc;
 use adw::prelude::*;
 use gtk::{gio, glib};
 
-/// The app's id: its D-Bus name, its Flatpak id, its icon's name.
 pub const APP_ID: &str = "app.niix.NiiX";
 
 thread_local! {
-    /// Started at login: the window stays hidden, in the tray.
     static HIDDEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
@@ -52,7 +44,6 @@ fn main() -> glib::ExitCode {
         return glib::ExitCode::SUCCESS;
     }
     let before = arguments.len();
-    // --hidden is what start-at-login entries made by earlier versions ask for.
     arguments.retain(|a| a != autostart::HIDDEN_FLAG && a != "--hidden");
     HIDDEN.set(arguments.len() != before);
     let application = adw::Application::builder().application_id(APP_ID).build();
@@ -74,7 +65,6 @@ fn main() -> glib::ExitCode {
 }
 
 fn activate(application: &adw::Application) {
-    // Started again while running: bring the window back rather than opening a second one.
     if let Some(window) = application.active_window() {
         window.present();
         return;
@@ -86,7 +76,6 @@ fn activate(application: &adw::Application) {
     match started {
         Ok(app) => {
             let shell = shell::Shell::new(application, app);
-            // Started at login: no window, until NiiX is opened from the tray or the app menu.
             if !HIDDEN.replace(false) {
                 shell.present();
             }
@@ -95,8 +84,6 @@ fn activate(application: &adw::Application) {
     }
 }
 
-/// Speaks the language chosen in the settings, or else the system's, and lays the windows out
-/// right to left for Arabic and Persian.
 fn choose_language(dir: &std::path::Path) {
     let chosen = niix_app::prefs::Prefs::load(dir).language;
     let system: Vec<String> = glib::language_names().iter().map(ToString::to_string).collect();

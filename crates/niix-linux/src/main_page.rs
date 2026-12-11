@@ -1,6 +1,3 @@
-//! The chats: a sidebar with requests, group invites, groups and contacts, and the open chat
-//! beside it (or in place of it, when the window is narrow).
-
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::{Rc, Weak};
@@ -28,10 +25,8 @@ const CONNECTION_POLL: Duration = Duration::from_secs(1);
 const AVATAR_CACHE: Duration = Duration::from_secs(60);
 const ACTION_NAMES: [&str; 6] = ["new-chat", "my-code", "settings", "contacts", "refresh", "wipe"];
 
-/// The chats screen.
 pub struct MainPage {
     shell: Weak<Shell>,
-    /// The engine, while open.
     pub engine: NiixEngine,
     split: adw::NavigationSplitView,
     bin: adw::BreakpointBin,
@@ -49,6 +44,7 @@ pub struct MainPage {
     disposed: Cell<bool>,
 }
 
+// ---- MainPage ----
 impl MainPage {
     pub fn new(shell: &Rc<Shell>, engine: NiixEngine) -> Rc<Self> {
         let sidebar_view = adw::ToolbarView::new();
@@ -111,7 +107,6 @@ impl MainPage {
         split.set_max_sidebar_width(380.0);
         let content_page = adw::NavigationPage::new(&vbox(0), &s("app_name"));
         split.set_content(Some(&content_page));
-        // Narrow windows show one pane at a time, like a phone.
         let bin = adw::BreakpointBin::builder().width_request(360).height_request(300).child(&split).build();
         let breakpoint = adw::Breakpoint::new(adw::BreakpointCondition::new_length(
             adw::BreakpointConditionLengthType::MaxWidth,
@@ -156,7 +151,6 @@ impl MainPage {
         self.bin.clone().upcast()
     }
 
-    /// Offers updates as Flatpak finds them: install, then restart into the new version.
     fn follow_updates(self: &Rc<Self>, shell: &Rc<Shell>) {
         use niix_app::i18n::trf;
         if !crate::updates::in_flatpak() {
@@ -234,8 +228,6 @@ impl MainPage {
                 page.open_conversation(id);
             }
         });
-        // Right-click (or a long press on a touchscreen) on a chat: what its own menu offers.
-        // Held by the list rather than a row, since rows are replaced whenever the list reloads.
         let right_click = gtk::GestureClick::new();
         right_click.set_button(3);
         let weak = Rc::downgrade(self);
@@ -307,7 +299,6 @@ impl MainPage {
         application.set_accels_for_action("app.refresh", &["<Control>r", "F5"]);
     }
 
-    /// Asks every relay and contact again now, rather than at the next round.
     fn check_for_messages(&self) {
         let ready = self.shell.upgrade().and_then(|s| s.app.tor_progress()).is_some_and(|p| p.ready);
         if !ready {
@@ -320,8 +311,6 @@ impl MainPage {
         }
     }
 
-    /// Everything the engine says, as it happens: lists to read again, messages to tell of,
-    /// calls to show.
     fn listen(self: &Rc<Self>, shell: &Rc<Shell>) {
         let (tx, rx) = async_channel::unbounded::<Option<Event>>();
         let mut events = self.engine.events();
@@ -375,7 +364,6 @@ impl MainPage {
         self.reload_soon();
     }
 
-    /// A message arrived: a notification, unless its chat is in front, or it is muted.
     fn tell(&self, conversation: Id, message: Id) {
         let Some(shell) = self.shell.upgrade() else { return };
         if shell.window.is_active() && self.is_showing(conversation) {
@@ -398,7 +386,6 @@ impl MainPage {
         shell.notifier.message(conversation, &chat.title, &preview);
     }
 
-    /// One reload per burst of changes.
     fn reload_soon(self: &Rc<Self>) {
         if self.reload_due.replace(true) {
             return;
@@ -434,17 +421,14 @@ impl MainPage {
         self.call_banner.update(info);
     }
 
-    /// Picks up the call that's ringing, from its notification.
     pub fn answer_call(&self) {
         self.call_banner.answer();
     }
 
-    /// True while a call rings on the banner.
     pub fn call_is_ringing(&self) -> bool {
         self.call_banner.is_ringing()
     }
 
-    /// Stops this screen's work, before another screen replaces it.
     pub fn dispose(&self) {
         if self.disposed.replace(true) {
             return;
@@ -461,7 +445,6 @@ impl MainPage {
         }
     }
 
-    /// Reads the open chat again, if there is one.
     pub fn reload_open_chat(&self) {
         let chat = self.chat.borrow().clone();
         if let Some(chat) = chat {
@@ -469,7 +452,6 @@ impl MainPage {
         }
     }
 
-    /// True if `conversation` is the chat on screen.
     pub fn is_showing(&self, conversation: Id) -> bool {
         self.chat.borrow().as_ref().is_some_and(|c| c.conversation == conversation)
             && (self.split.shows_content() || !self.split.is_collapsed())
@@ -505,14 +487,12 @@ impl MainPage {
         self.select_row(conversation);
     }
 
-    /// The options for the chat under (`x`, `y`) in the list, if there is one there.
     fn show_row_options(self: &Rc<Self>, x: f64, y: f64) {
         if self.disposed.get() {
             return;
         }
         #[allow(clippy::cast_possible_truncation)]
         let Some(row) = self.list.row_at_y(y as i32) else { return };
-        // Requests have their own buttons; headers and empty notes have nothing to offer.
         if row.has_css_class("request-row") {
             return;
         }
@@ -541,7 +521,6 @@ impl MainPage {
         });
         let ops = ConversationActions::new(self.engine.clone(), id, &self.split, on_changed, on_gone);
         let Some(state) = ops.load() else { return };
-        // The list may have gone while that was read; a popover needs a parent on screen.
         if self.list.root().is_none() || !self.list.is_mapped() {
             return;
         }
@@ -586,7 +565,6 @@ impl MainPage {
         self.connection_banner.set_revealed(show);
     }
 
-    /// Reads the chats again and shows them.
     pub fn reload(self: &Rc<Self>) {
         if self.disposed.get() {
             return;
@@ -622,14 +600,14 @@ impl MainPage {
             self.list.append(&empty_row(&s("groups_empty")));
         }
         for chat in groups {
-            self.list.append(&self.conversation_row(chat, true, blur));
+            self.list.append(&self.conversation_row(chat, blur));
         }
         self.list.append(&section_header(&s("section_contacts")));
         if direct.is_empty() {
             self.list.append(&empty_row(&s("contacts_empty")));
         }
         for chat in direct {
-            self.list.append(&self.conversation_row(chat, false, blur));
+            self.list.append(&self.conversation_row(chat, blur));
         }
         if let Some(id) = selected {
             self.select_row(id);
@@ -650,7 +628,7 @@ impl MainPage {
         }
     }
 
-    fn conversation_row(&self, chat: &Chat, group: bool, blur: bool) -> gtk::ListBoxRow {
+    fn conversation_row(&self, chat: &Chat, blur: bool) -> gtk::ListBoxRow {
         let row = adw::ActionRow::new();
         row.set_use_markup(false);
         row.set_title(&chat.title);
@@ -661,9 +639,6 @@ impl MainPage {
         row.set_title_lines(1);
         row.set_activatable(true);
         let avatar = adw::Avatar::new(36, Some(&chat.title), true);
-        if group {
-            avatar.add_css_class("group-avatar");
-        }
         row.add_prefix(&avatar);
         self.load_avatar(chat, &avatar);
         let side = vbox(4);
@@ -683,7 +658,6 @@ impl MainPage {
         row.upcast()
     }
 
-    /// The chat's picture, read again after a minute so a change shows.
     fn load_avatar(&self, chat: &Chat, avatar: &adw::Avatar) {
         let key = chat.conversation.to_string();
         if let Some((loaded, texture)) = self.avatars.borrow().get(&key) {
@@ -759,7 +733,6 @@ impl MainPage {
     }
 }
 
-/// What a chat's newest message says, for its row.
 pub fn preview_of(chat: &Chat) -> String {
     if let Some(notice) = &chat.last_notice {
         return crate::util::notice_text(notice, if chat.last_outgoing { None } else { chat.last_sender.as_deref() });

@@ -27,8 +27,6 @@
             android:orientation="vertical"
             android:paddingBottom="28dp">
 
-            <!-- Category list. Each section is reached from here and stays hidden until it's
-                 chosen. -->
             <LinearLayout android:id="@+id/settings_menu" android:layout_width="match_parent"
                 android:layout_height="wrap_content" android:orientation="vertical">
 
@@ -138,7 +136,6 @@
             <TextView style="@style/SettingsSection" android:text="@string/settings_cat_theme" />
 
             <com.google.android.material.card.MaterialCardView style="@style/SettingsCard">
-                <!-- One row per theme, made in SettingsActivity from NiixTheme. -->
                 <LinearLayout android:id="@+id/theme_options" android:layout_width="match_parent" android:layout_height="wrap_content"
                     android:orientation="vertical" />
             </com.google.android.material.card.MaterialCardView>
@@ -263,7 +260,6 @@
                         <ImageView android:layout_width="24dp" android:layout_height="24dp"
                             android:src="@drawable/ic_chevron_right" android:contentDescription="@string/setting_nostr_relays" />
                     </LinearLayout>
-
 
                     <View android:layout_width="match_parent" android:layout_height="1dp"
                         android:layout_marginStart="16dp" android:background="?attr/niixDivider" />
@@ -521,7 +517,6 @@
 
                     <View android:layout_width="match_parent" android:layout_height="1dp"
                         android:layout_marginStart="16dp" android:background="?attr/niixDivider" />
-
 
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>

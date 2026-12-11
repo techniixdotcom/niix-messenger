@@ -31,16 +31,11 @@ import uniffi.niix_ffi.CallEndKind
 import uniffi.niix_ffi.CallStatus
 import uniffi.niix_ffi.Niix
 
-/** Samples a second, the same as the core's. */
 private const val SAMPLE_RATE = 48_000
 
-/** One 20 ms frame. */
 private const val FRAME_SAMPLES = 960
 
-/**
- * A call's sound: the microphone into the core, the core out to the earpiece or speaker. The
- * system's voice-call path does the echo cancelling; nothing is ever written anywhere.
- */
+// ---- CallAudio ----
 class CallAudio(private val niix: Niix, private val call: ULong) {
     private val running = AtomicBoolean(true)
     private val recordThread = Thread({ record() }, "niix-call-record")
@@ -93,7 +88,6 @@ class CallAudio(private val niix: Niix, private val call: ULong) {
                 niix.pushCallAudio(call, frame)
             }
         } catch (e: Exception) {
-            // The microphone went away: the call goes on, silent from this side.
         } finally {
             runCatching { recorder.stop() }
             echo?.release()
@@ -128,13 +122,11 @@ class CallAudio(private val niix: Niix, private val call: ULong) {
         }
         try {
             track.play()
-            // Writing blocks while the track is full, so its clock sets the pace.
             while (running.get()) {
                 val sound = niix.pullCallAudio(call, FRAME_SAMPLES.toUInt())
                 if (track.write(sound, 0, sound.size) < 0) break
             }
         } catch (e: Exception) {
-            // The speaker went away; the call goes on.
         } finally {
             runCatching { track.stop() }
             track.release()
@@ -142,11 +134,7 @@ class CallAudio(private val niix: Niix, private val call: ULong) {
     }
 }
 
-/**
- * What the phone does around calls: rings, shows the incoming call over the lock screen, keeps
- * the microphone allowed while the screen is off, routes sound, and says when one was missed.
- * The notifications never name the caller; the call screen does, as every phone's does.
- */
+// ---- CallManager ----
 object CallManager {
     private const val CALL_NOTIFICATION = 10
     private const val MISSED_NOTIFICATION = 11
@@ -155,10 +143,6 @@ object CallManager {
     const val ACTION_DECLINE_LOCKED = "app.niix.DECLINE_LOCKED"
     private const val LOCKED_CALL_NOTIFICATION = 12
 
-    /**
-     * A call rings while NiiX is locked, or stops. Who is calling can't be known until it is
-     * unlocked: the notification says only that a call is coming in, and opens the unlock screen.
-     */
     fun onLockedRinging(context: Context, ringing: Boolean) {
         val manager = context.getSystemService(NotificationManager::class.java)
         if (!ringing) {
@@ -200,7 +184,6 @@ object CallManager {
     }
     const val EXTRA_CALL = "call"
 
-    /** The call in progress, as last heard. */
     @Volatile
     var current: CallDetails? = null
         private set
@@ -212,7 +195,6 @@ object CallManager {
     var speaker = false
         private set
 
-    /** Takes in a call's news from the core. */
     fun onCall(context: Context, niix: Niix, call: CallDetails) {
         val before = current
         current = if (call.status == CallStatus.ENDED) null else call
@@ -251,7 +233,6 @@ object CallManager {
         }
     }
 
-    /** Switches between the earpiece and the loudspeaker. */
     fun setSpeaker(context: Context, on: Boolean) {
         speaker = on
         route(context, on)
@@ -318,7 +299,6 @@ object CallManager {
             Intent(context, CallActionReceiver::class.java).setAction(ACTION_DECLINE).putExtra(EXTRA_CALL, call.id.toLong()),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        // Answering opens the call screen, which answers: the microphone needs the app in front.
         val answer = callScreen(context, call.id, answer = true)
         val builder = Notification.Builder(context, NiixApp.CHANNEL_CALLS)
             .setSmallIcon(R.drawable.ic_notify)
@@ -360,7 +340,7 @@ object CallManager {
     }
 }
 
-/** Declines a call from its notification, without opening anything. */
+// ---- CallActionReceiver ----
 class CallActionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action == CallManager.ACTION_DECLINE_LOCKED) {

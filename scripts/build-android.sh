@@ -14,11 +14,13 @@ fail() {
 }
 
 case "$MODE" in
-    debug|release|play) ;;
-    *) fail "usage: scripts/build-android.sh [debug|release|play]
+    debug|release|play|fdroid) ;;
+    *) fail "usage: scripts/build-android.sh [debug|release|play|fdroid]
   debug    an unsigned-for-release APK to try out (app/build/outputs/apk/full/debug/)
   release  the signed APK that updates itself (needs NIIX_KEYSTORE and friends)
-  play     the signed bundle for Google Play, without the updater (needs NIIX_KEYSTORE and friends)" ;;
+  play     the signed bundle for Google Play, without the updater (needs NIIX_KEYSTORE and friends)
+  fdroid   only the Rust libraries and their Kotlin bindings, for F-Droid's build server, which
+           then builds the fdroid flavour with Gradle and signs it itself" ;;
 esac
 
 command -v cargo >/dev/null || fail "Rust is not installed. See https://rustup.rs"
@@ -32,14 +34,13 @@ for target in "${TARGETS[@]}"; do
     rustup target list --installed | grep -qx "$target" || rustup target add "$target"
 done
 
-if [ "$MODE" != debug ]; then
+if [ "$MODE" = release ] || [ "$MODE" = play ]; then
     [ -n "${NIIX_KEYSTORE:-}" ] || fail "A $MODE build needs NIIX_KEYSTORE, NIIX_KEYSTORE_PASSWORD and NIIX_KEY_ALIAS. Run ./BUILD.sh, which sets them from your keys."
     [ -f "$NIIX_KEYSTORE" ] || fail "NIIX_KEYSTORE ($NIIX_KEYSTORE) does not exist."
     [ -n "${NIIX_KEYSTORE_PASSWORD:-}" ] || fail "NIIX_KEYSTORE_PASSWORD is not set."
     [ -n "${NIIX_KEY_ALIAS:-}" ] || fail "NIIX_KEY_ALIAS is not set."
 fi
-if [ "$MODE" = play ]; then
-    # Google Play updates the app itself: the update check is left out entirely.
+if [ "$MODE" = play ] || [ "$MODE" = fdroid ]; then
     unset NIIX_UPDATE_KEY NIIX_UPDATE_STANDBY_KEY NIIX_UPDATE_URL NIIX_UPDATE_PRE_URL
 fi
 
@@ -65,7 +66,11 @@ cargo run -q -p niix-ffi --features cli --bin uniffi-bindgen -- \
     generate --library "$HOST_LIB" --language kotlin --no-format --out-dir "$BINDINGS_DIR"
 [ -f "$BINDINGS_DIR/uniffi/niix_ffi/niix_ffi.kt" ] || fail "The Kotlin bindings were not generated."
 
-# The NDK the libraries were built with also strips their debug symbols when they are packaged.
+if [ "$MODE" = fdroid ]; then
+    printf '\nThe libraries and bindings are ready for: gradle assembleFdroidRelease\n'
+    exit 0
+fi
+
 GRADLE_ARGS=(--no-daemon)
 NDK_VERSION="$(basename "$ANDROID_NDK_HOME")"
 [[ ! "$NDK_VERSION" =~ ^[0-9]+(\.[0-9]+)+$ ]] || GRADLE_ARGS+=("-PniixNdkVersion=$NDK_VERSION")

@@ -1,23 +1,3 @@
-//! Encrypted backups.
-//!
-//! A backup holds everything that makes the account: the database (messages, contacts, groups,
-//! keys) and the attachment files, which are already encrypted with keys in the database. Not
-//! Tor's state, nor this device's preferences. It is encrypted with a passphrase of at least
-//! twelve characters, stretched with Argon2id, and nothing else: it can be restored on any
-//! device.
-//!
-//! ```text
-//! "NIIXBK01" ‖ memory KiB (u32) ‖ passes (u32) ‖ lanes (u32) ‖ salt (16) ‖ nonce prefix (16)
-//! then chunks: length (u32) ‖ XChaCha20-Poly1305(key, nonce prefix ‖ chunk number (u64),
-//!                                                 aad = header ‖ last-chunk flag)
-//! ```
-//!
-//! Every chunk but the last holds 64 KiB. The last is marked, so a shortened file is refused, and
-//! nothing may follow it. Inside, entries: a kind (1 byte), a name (length byte, then the name),
-//! the length of the data (u64) and the data. The database travels exported under a random key
-//! that travels too. A restore unpacks into a folder of its own, checks everything, and only then
-//! takes the place of anything; names are checked before a file is written.
-
 use std::fs::File;
 use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
@@ -30,7 +10,6 @@ use zeroize::Zeroizing;
 use crate::random;
 use crate::vault::KdfParams;
 
-/// The shortest passphrase a backup can have.
 pub const MIN_PASSPHRASE_CHARS: usize = 12;
 const MAGIC: &[u8; 8] = b"NIIXBK01";
 const HEADER_LEN: usize = 8 + 12 + 16 + 16;
@@ -40,32 +19,22 @@ const KIND_END: u8 = 0;
 const KIND_DB_KEY: u8 = 1;
 const KIND_DB: u8 = 2;
 const KIND_FILE: u8 = 3;
-/// The name the database is unpacked under.
 pub const DB_NAME: &str = "niix.db";
-/// The folder attachment files are unpacked into.
 pub const FILES_DIR: &str = "files";
-/// The most a file in a backup may hold: far over any attachment.
 const MAX_ENTRY: u64 = 64 * 1024 * 1024 * 1024;
 
-/// What can go wrong making or restoring a backup.
 #[derive(Debug, thiserror::Error)]
 pub enum BackupError {
-    /// The passphrase is shorter than [`MIN_PASSPHRASE_CHARS`].
     #[error("the passphrase is too short")]
     TooShort,
-    /// The passphrase doesn't open this backup.
     #[error("wrong passphrase")]
     WrongPassphrase,
-    /// It isn't a NiiX backup, or one this version can read.
     #[error("not a NiiX backup")]
     NotABackup,
-    /// It opened, but is damaged or cut short.
     #[error("the backup is damaged")]
     Damaged,
-    /// Reading or writing failed.
     #[error("storage error: {0}")]
     Io(#[from] io::Error),
-    /// The database couldn't be copied.
     #[error("database error: {0}")]
     Database(String),
 }
@@ -94,7 +63,6 @@ fn aad(header: &[u8], last: bool) -> Vec<u8> {
     a
 }
 
-/// Writes sealed chunks.
 struct ChunkWriter<W: Write> {
     out: W,
     cipher: XChaCha20Poly1305,
@@ -104,6 +72,7 @@ struct ChunkWriter<W: Write> {
     buffer: Zeroizing<Vec<u8>>,
 }
 
+// ---- ChunkWriter ----
 impl<W: Write> ChunkWriter<W> {
     fn seal(&mut self, last: bool) -> io::Result<()> {
         let sealed = self
@@ -141,7 +110,6 @@ impl<W: Write> Write for ChunkWriter<W> {
     }
 }
 
-/// Reads sealed chunks back.
 struct ChunkReader<R: Read> {
     input: R,
     cipher: XChaCha20Poly1305,
@@ -151,10 +119,10 @@ struct ChunkReader<R: Read> {
     plain: Zeroizing<Vec<u8>>,
     at: usize,
     ended: bool,
-    /// Set when a chunk fails to open: the first means the wrong passphrase.
     failed: Option<BackupError>,
 }
 
+// ---- ChunkReader ----
 impl<R: Read> ChunkReader<R> {
     fn next_chunk(&mut self) -> io::Result<()> {
         let mut len = [0u8; 4];
@@ -189,7 +157,6 @@ impl<R: Read> ChunkReader<R> {
         }
     }
 
-    /// True if the last chunk was read and nothing follows it.
     fn finished_cleanly(&mut self) -> bool {
         let mut extra = [0u8; 1];
         self.ended && self.at >= self.plain.len() && matches!(self.input.read(&mut extra), Ok(0))
@@ -229,14 +196,10 @@ fn copy_file(out: &mut impl Write, kind: u8, name: &str, path: &Path) -> io::Res
     if copied == len { Ok(()) } else { Err(io::Error::other("the file changed while being copied")) }
 }
 
-/// True for the names attachment files have: 64 lowercase hex digits, nothing else.
 fn is_blob_name(name: &str) -> bool {
     name.len() == 64 && name.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
-/// Makes a backup at `out`. `export` writes the database to the path it is given, encrypted
-/// with the key it is given; `files` is where the attachment files are. `scratch` is a folder on
-/// the same device where the exported database waits, encrypted, while it is copied.
 pub fn write(
     passphrase: &str,
     params: KdfParams,
@@ -264,7 +227,7 @@ pub fn write(
     let result = (|| {
         export(&exported, &db_key).map_err(BackupError::Database)?;
         let target = out.with_extension("partial");
-        let mut file = BufWriter::new(File::create(&target)?);
+        let mut file = BufWriter::new(private_file(&target)?);
         file.write_all(&header)?;
         let mut writer = ChunkWriter {
             out: file,
@@ -298,19 +261,12 @@ pub fn write(
     result
 }
 
-/// What a restore unpacked: the database and the key it is encrypted with, and the folder of
-/// attachment files.
 pub struct Unpacked {
-    /// The database.
     pub db: PathBuf,
-    /// Its key.
     pub db_key: Zeroizing<[u8; 32]>,
-    /// The attachment files.
     pub files: PathBuf,
 }
 
-/// Opens the backup at `from` and unpacks it into `into`, a new empty folder. On any error, what
-/// was unpacked is left for the caller to delete with the folder.
 pub fn unpack(passphrase: &str, from: &Path, into: &Path) -> Result<Unpacked, BackupError> {
     let mut input = BufReader::new(File::open(from)?);
     let mut header = [0u8; HEADER_LEN];
@@ -323,7 +279,6 @@ pub fn unpack(passphrase: &str, from: &Path, into: &Path) -> Result<Unpacked, Ba
         rest.get(i..i.saturating_add(4)).and_then(|b| b.try_into().ok()).map_or(0, u32::from_be_bytes)
     };
     let params = KdfParams { memory_kib: word(0), passes: word(4), lanes: word(8) };
-    // A doctored header must not be able to make opening exhaust the device.
     let sane = (8 * 1024..=1024 * 1024).contains(&params.memory_kib)
         && (1..=16).contains(&params.passes)
         && (1..=8).contains(&params.lanes);
@@ -378,7 +333,6 @@ pub fn unpack(passphrase: &str, from: &Path, into: &Path) -> Result<Unpacked, Ba
                 _ => return Err(BackupError::Damaged),
             }
         }
-        // Read to the end: a backup cut short, or with anything after its end, is refused.
         if !reader.finished_cleanly() {
             return Err(BackupError::Damaged);
         }
@@ -395,6 +349,17 @@ pub fn unpack(passphrase: &str, from: &Path, into: &Path) -> Result<Unpacked, Ba
         (Some(db_key), true) => Ok(Unpacked { db, db_key, files }),
         _ => Err(BackupError::Damaged),
     }
+}
+
+fn private_file(path: &Path) -> io::Result<File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(path)
 }
 
 fn write_new(path: &Path, from: &mut impl Read, len: u64) -> Result<(), BackupError> {
@@ -414,6 +379,7 @@ fn write_new(path: &Path, from: &mut impl Read, len: u64) -> Result<(), BackupEr
     Ok(())
 }
 
+// ---- Tests ----
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::indexing_slicing)]
 mod tests {

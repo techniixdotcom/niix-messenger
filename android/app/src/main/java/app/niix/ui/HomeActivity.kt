@@ -47,7 +47,6 @@ import uniffi.niix_ffi.ChatInfo
 import uniffi.niix_ffi.Standing
 
 class HomeActivity : SecureActivity() {
-
     private lateinit var groupAdapter: ConversationAdapter
     private lateinit var contactAdapter: ConversationAdapter
     private lateinit var groupsEmpty: View
@@ -62,6 +61,7 @@ class HomeActivity : SecureActivity() {
 
     private var initialized = false
 
+    // ---- Lifecycle ----
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (app.niix == null) {
@@ -91,7 +91,6 @@ class HomeActivity : SecureActivity() {
             override fun onDrawerOpened(drawerView: View) = loadDrawerContacts()
         })
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
-            /** Which edge the back gesture under way came from, where Android says (14 and later). */
             private var edge: Int? = null
 
             override fun handleOnBackStarted(backEvent: BackEventCompat) {
@@ -102,14 +101,6 @@ class HomeActivity : SecureActivity() {
                 edge = null
             }
 
-            /**
-             * With gesture navigation, a swipe that starts at the edge of the screen is Android's
-             * back gesture and never reaches the screen, so the main screen's own swipes (see
-             * swipeDetector) only work from further in. Back here is therefore read the same way:
-             * a swipe in from the drawer's edge opens the contacts, as a swipe that way does
-             * anywhere else, and every other back puts NiiX in the background, running, as a swipe
-             * the other way does. Back never closes the app outright from here.
-             */
             override fun handleOnBackPressed() {
                 val from = edge
                 edge = null
@@ -157,55 +148,35 @@ class HomeActivity : SecureActivity() {
             startActivity(Intent(this, ProfileActivity::class.java))
         }
         findViewById<ImageView>(R.id.action_wipe).setOnClickListener { wipeNow() }
-        // Straight to the new conversation screen; a group is a tab there.
         findViewById<ImageButton>(R.id.fab_new).setOnClickListener {
             startActivity(Intent(this, NewMessageActivity::class.java))
         }
 
         lifecycleScope.launch {
-            // One reload per burst: each change restarts a short wait and only the last one
-            // reloads. 100 ms isn't noticeable, a list flickering like crazy is.
             app.events.collectLatest {
                 delay(100)
                 if (app.isOpen()) load()
             }
         }
-        // Only a fresh start counts as opening the app, not the screen being recreated.
         checkForUpdates(appOpened = savedInstanceState == null)
     }
 
     private fun wipeNow() {
         val skip = runCatching { app.niix?.prefs()?.wipeWithoutAsking }.getOrNull() ?: false
         if (skip) {
-            performWipe()
+            wipeEverything()
             return
         }
         niixDialog(this)
             .setTitle(R.string.wipe_now_title)
             .setMessage(R.string.wipe_now_body)
-            .setPositiveButton(R.string.wipe_now_confirm) { _, _ -> performWipe() }
+            .setPositiveButton(R.string.wipe_now_confirm) { _, _ -> wipeEverything() }
             .setNegativeButton(R.string.dialog_cancel, null)
             .showDestructive()
     }
 
-    private fun performWipe() {
-        val core = app.niix ?: return
-        lifecycleScope.launch {
-            // The account's other devices are told first; this one is erased either way.
-            withContext(Dispatchers.IO) {
-                runCatching { core.wipeEverywhere() }.onFailure { runCatching { core.wipe() } }
-            }
-            wiped(this@HomeActivity)
-        }
-    }
-
-    /**
-     * Checks for an update each time the app is opened, then about once a day for as long as it
-     * stays open. Over Tor unless that has been turned off.
-     */
     private fun checkForUpdates(appOpened: Boolean) {
         lifecycleScope.launch(Dispatchers.IO) { Updater.removeOldDownloads(applicationContext) }
-        // Play delivers updates for the Play build.
         if (!Updater.available(app.niix)) return
         lifecycleScope.launch {
             if (appOpened) checkForUpdateNow()
@@ -218,11 +189,6 @@ class HomeActivity : SecureActivity() {
         }
     }
 
-    /**
-     * One check, telling the user about a new version if there is one (at most once a day for the
-     * same version). Sets when the next is due: in about a day,
-     * or in an hour if this one failed or Tor wasn't up in time.
-     */
     private suspend fun checkForUpdateNow() {
         if (!Updater.enabled(this)) {
             Updater.scheduleNext(this, worked = true)
@@ -231,8 +197,6 @@ class HomeActivity : SecureActivity() {
         val core = app.niix ?: return
         val overTor = runCatching { core.prefs().updateOverTor }.getOrDefault(true)
         if (overTor) {
-            // Tor may still be starting. Checking without it would make the "over Tor" setting
-            // a lie, so it waits.
             val up = withTimeoutOrNull(TOR_WAIT_MILLIS) {
                 while (runCatching { core.torProgress()?.ready }.getOrNull() != true) delay(1_000)
                 true
@@ -265,16 +229,8 @@ class HomeActivity : SecureActivity() {
         ViewCompat.requestApplyInsets(drawerLayout)
     }
 
-    /** Whether the contacts drawer was showing when the current touch began. */
     private var drawerShownAtDown = false
 
-    /**
-     * Swiping across the main screen. Right opens the contacts (left in right-to-left languages,
-     * where the drawer is on the other side); the opposite sends NiiX to the background, like the
-     * home button, where it keeps running and receiving. Only clear, fast, mostly sideways swipes
-     * count, so scrolling the lists isn't mistaken for one, and none while the drawer is out: the
-     * drawer handles its own closing.
-     */
     private val swipeDetector by lazy {
         val density = resources.displayMetrics.density
         val minTravel = 80 * density
@@ -314,8 +270,6 @@ class HomeActivity : SecureActivity() {
         super.onResume()
         if (isFinishing || !app.isOpen()) return
         Notifications.clearMessages(this)
-        // Setup chose linking and it hasn't happened yet: back to the code, unless the person
-        // backed out of it. Closing the app or the phone locking doesn't count as backing out.
         val standing = runCatching { app.niix?.standing() }.getOrNull()
         if (standing == Standing.WAITING && !LinkDeviceActivity.backedOut(this)) {
             startActivity(Intent(this, LinkDeviceActivity::class.java))
@@ -326,8 +280,6 @@ class HomeActivity : SecureActivity() {
             requestNotificationPermissionIfNeeded()
             requestBatteryExemptionOnce()
         }
-        // Outside the initialised check: the service may have been stopped while the screen was
-        // off and has to come back up here. Starting a running service does nothing.
         runCatching { ConnectionService.start(this) }
         avatars.forget(Avatars.SELF)
         loadSelfAvatar()
@@ -335,10 +287,6 @@ class HomeActivity : SecureActivity() {
         maybeShowStoppedNotice()
     }
 
-    /**
-     * Explains late messages when Android stopped NiiX in the background while the phone stayed
-     * on. At most once a day, and not with "Disconnect when locked", where stopping is intended.
-     */
     private fun maybeShowStoppedNotice() {
         val gap = StopEvidence.take(this) ?: return
         val disconnect = runCatching { app.niix?.prefs()?.disconnectWhenLocked }.getOrNull() ?: false
@@ -376,7 +324,6 @@ class HomeActivity : SecureActivity() {
         lifecycleScope.launch {
             val loaded = withContext(Dispatchers.IO) {
                 runCatching {
-                    // Defaulting to blurred is the safe choice.
                     val blur = runCatching { core.prefs().blurPreviews }.getOrDefault(true)
                     blur to core.chats()
                 }.getOrNull()
@@ -520,13 +467,8 @@ class HomeActivity : SecureActivity() {
         lifecycleScope.launch { avatars.bitmap(key)?.let { showPhotoLarge(it) } }
     }
 
-    /**
-     * What a long press on a chat, or on a contact in the contacts drawer, offers: what the chat's
-     * own menu does, without opening the chat first.
-     */
     private fun showConversationOptions(row: ConversationRow, isGroup: Boolean) {
         withCore({ core ->
-            // A contact from the drawer may have no chat yet: it is only looked for, not made.
             val conversation = row.conversation ?: row.contact?.let { c ->
                 core.chats().firstOrNull { !it.isGroup && it.contact?.id == c }?.conversation
             }
@@ -570,7 +512,6 @@ class HomeActivity : SecureActivity() {
                     }
                 }
             }
-            // A contact with no chat yet has nothing to delete.
             if (conversation != null) add(R.string.action_delete) { confirmDeleteConversation(row, conversation, isGroup) }
             niixDialog(this)
                 .setTitle(row.title)
@@ -579,7 +520,6 @@ class HomeActivity : SecureActivity() {
         }
     }
 
-    /** The chats and, when it's open, the contacts drawer, after one of them changed. */
     private fun refreshLists() {
         load()
         if (drawerLayout.isDrawerOpen(GravityCompat.START)) loadDrawerContacts()

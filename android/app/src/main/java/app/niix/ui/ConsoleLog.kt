@@ -7,14 +7,7 @@ import android.view.View
 import android.widget.TextView
 import app.niix.R
 
-/**
- * Terminal-style progress for the slow steps: key derivation, opening the database, generating
- * keys. Each takes a second or more on a phone, and without this the screen looks frozen.
- *
- * Main thread only. A step is shown as running until [ok] or [fail] closes it.
- */
 class ConsoleLog(private val view: TextView) {
-
     private class Line(val text: String, var status: String?, var failed: Boolean)
 
     private val lines = ArrayList<Line>()

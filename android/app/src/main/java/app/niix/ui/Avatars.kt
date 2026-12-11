@@ -11,20 +11,13 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.niix_ffi.Niix
 
-/**
- * Profile pictures, for the screens that show them: yours, a contact's, a group's. Each is keyed
- * the same way everywhere, so a screen asks once and keeps the picture while it is open.
- */
 class Avatars(private val activity: AppCompatActivity, private val core: () -> Niix?) {
-
     private val cache = HashMap<String, Bitmap>()
 
-    /** Forgets [key], so the next look reads it again: it may have just changed. */
     fun forget(key: String) {
         cache.remove(key)
     }
 
-    /** The picture for [key], from the cache or the core; null if there is none. */
     suspend fun bitmap(key: String): Bitmap? {
         cache[key]?.let { return it }
         val bytes = withContext(Dispatchers.IO) { runCatching { read(key) }.getOrNull() } ?: return null
@@ -33,7 +26,6 @@ class Avatars(private val activity: AppCompatActivity, private val core: () -> N
         return bmp
     }
 
-    /** Shows the picture for [key] on [tv], which keeps its initial until it arrives. */
     fun apply(tv: TextView, key: String) {
         tv.tag = key
         cache[key]?.let { setPhoto(tv, it); return }
@@ -43,7 +35,6 @@ class Avatars(private val activity: AppCompatActivity, private val core: () -> N
         }
     }
 
-    /** The initial of [name] in a square, the look of a contact with no picture. */
     fun initial(tv: TextView, name: String) {
         tv.text = name.trim().firstOrNull()?.uppercase() ?: "?"
         tv.setBackgroundResource(R.drawable.avatar_square)
@@ -66,6 +57,7 @@ class Avatars(private val activity: AppCompatActivity, private val core: () -> N
         }
     }
 
+    // ---- Constants ----
     companion object {
         const val SELF = "self"
         private const val CONTACT = "c:"

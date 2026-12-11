@@ -44,9 +44,7 @@
     <string name="console_incorrect">неверный код</string>
     <string name="step_setup_passcode">вывод ключа из кода (Argon2id, 64 МиБ) и создание зашифрованной базы</string>
     <string name="step_setup_device">создание зашифрованной базы</string>
-    <string name="step_profile">сохранение профиля</string>
     <string name="step_duress">настройка тревожного кода (Argon2id)</string>
-    <string name="step_keys">генерация ключей идентичности и предключей Kyber-1024</string>
     <string name="step_ready">готово; Tor подключается в фоне</string>
     <string name="step_unlock">вывод ключа (Argon2id, 64 МиБ) и открытие базы</string>
     <string name="step_open">открытие зашифрованной базы</string>
@@ -57,7 +55,6 @@
     <string name="hint_duress_optional">Тревожный код (необязательно)</string>
     <string name="duress_invalid">Тревожный код должен содержать не менее 6 цифр и отличаться от вашего кода</string>
     <string name="no_messages">Сообщений пока нет</string>
-    <string name="message_deleted">Это сообщение удалено</string>
     <string name="attachment_label">[Вложение]</string>
     <string name="menu_my_code">Мой код</string>
     <string name="menu_block">Заблокировать контакт</string>
@@ -109,7 +106,6 @@
     <string name="setting_remote_wipe_on">Вкл. Назначенных контактов, которые могут стереть устройство: %1$d.</string>
     <string name="remote_wipe_title">Удалённое стирание</string>
     <string name="remote_wipe_explain">Если включено, назначенный вами контакт может удалённо стереть это устройство.\n\nЭто могут только контакты, которых вы назначили, и они узнают об этом при назначении. Отзыв действует сразу.\n\nОбратно ничего не отправляется, поэтому отправитель не узнает, сработало ли стирание и существует ли вообще это устройство.</string>
-    <string name="remote_wipe_enable">Включить</string>
     <string name="remote_wipe_disable">Выключить</string>
     <string name="toast_verify_no_identity">Пока проверить нельзя. Сначала обменяйтесь сообщением с этим контактом.</string>
     <string name="remote_wipe_about">Как это работает…</string>
@@ -118,7 +114,6 @@
     <string name="remote_wipe_send_body">%1$s получит запрос стереть всё на своём устройстве.\n\nЭто нельзя отменить, и никакого подтверждения не будет: стёртое устройство выглядит так же, как выключенное.</string>
     <string name="remote_wipe_send_confirm">Отправить запрос на стирание</string>
     <string name="remote_wipe_sent">Запрос отправлен. Подтверждения намеренно нет.</string>
-    <string name="remote_wipe_no_identity">Сначала обменяйтесь сообщением с этим контактом, чтобы разрешение было привязано к его личности.</string>
     <string name="remote_wipe_nominate">Назначить контакт…</string>
     <string name="remote_wipe_manage">Назначенные контакты…</string>
     <string name="remote_wipe_none_nominated">Пока нет назначенных контактов</string>
@@ -271,7 +266,6 @@
     <string name="group_add_members">Добавить участников</string>
     <string name="group_promote">Сделать администратором</string>
     <string name="group_remove">Удалить из группы</string>
-    <string name="group_not_admin">Это могут только администраторы группы</string>
     <string name="group_no_candidates">Больше некого добавить</string>
     <string name="group_leave">Покинуть группу</string>
     <string name="group_leave_desc">Удалить эту группу и её сообщения с устройства</string>
@@ -312,15 +306,6 @@
     <string name="enable_passcode_title">Задать код</string>
     <string name="error_unknown">Неизвестная ошибка</string>
     <string name="update_no_changelog">(без описания изменений)</string>
-    <string name="install_err_missing">Загруженное обновление отсутствует или пусто.</string>
-    <string name="install_err_start">Не удалось начать установку: %1$s</string>
-    <string name="install_cancelled">Установка отменена.</string>
-    <string name="install_blocked">Android заблокировал установку%1$s. На некоторых телефонах нужно разрешить этому приложению устанавливать неизвестные приложения: Настройки › Приложения › Специальный доступ.</string>
-    <string name="install_conflict">Это обновление конфликтует с установленной версией%1$s. Обычно это значит, что оно подписано другим ключом, чем приложение на этом устройстве, а такое Android никогда не принимает как обновление. Сначала экспортируйте резервную копию в настройках, затем удалите и установите заново; после этого обновления будут работать.</string>
-    <string name="install_incompatible">Это обновление несовместимо с этим устройством%1$s.</string>
-    <string name="install_invalid">Android отклонил файл обновления как недействительный%1$s. Обычно причина в том, что номер версии не выше установленного.</string>
-    <string name="install_storage">Недостаточно места для установки обновления%1$s.</string>
-    <string name="install_failed">Установка не удалась (код %1$d)%2$s.</string>
     <string name="onboarding_link">Привязать к существующему аккаунту</string>
     <string name="link_title">Привязать это устройство</string>
     <string name="link_waiting_network">Подключение к Tor…</string>
@@ -341,7 +326,6 @@
     <string name="devices_linked">Устройство привязано</string>
     <string name="devices_not_link_code">Это не код привязки. Отсканируйте код на новом устройстве.</string>
     <string name="devices_too_many">Этот аккаунт уже на %1$d устройствах</string>
-    <string name="devices_unreachable">Не удалось связаться с новым устройством. Оставьте его код на экране и попробуйте снова.</string>
     <string name="scan_link_prompt">Отсканируйте код на новом устройстве</string>
     <string name="devices_join">Привязать это устройство к другому аккаунту</string>
     <string-array name="decoy_names">
@@ -399,7 +383,6 @@
     <string name="stopped_notice_dismiss">Не сейчас</string>
     <string name="setting_announce_online">Сообщать контактам, что я снова в сети</string>
     <string name="setting_announce_online_desc">После переподключения ваши контакты получают крошечное сообщение, и их телефоны сразу отправляют то, что ждало вас. По умолчанию выключено: так они узнают, когда вы появляетесь в сети.</string>
-    <string name="install_samsung_auto_blocker">На телефонах Samsung это обычно «Автоблокировщик», который разрешает приложения только из Galaxy Store и Play Store. Выключите его в «Настройки › Безопасность и конфиденциальность › Автоблокировщик», обновите и при желании включите снова.</string>
     <string name="inactivity_wipe_after">Через %1$s без использования</string>
     <plurals name="duration_days">
         <item quantity="one">%1$d день</item>
@@ -436,7 +419,6 @@
     <string name="attachment_kind_audio">аудио</string>
     <string name="certificate_unknown">неизвестно</string>
 
-    <!-- Voice calls -->
     <string name="menu_voice_call">Голосовой звонок</string>
     <string name="menu_calls_allow">Разрешить голосовые звонки</string>
     <string name="menu_calls_stop">Запретить голосовые звонки</string>
@@ -446,11 +428,9 @@
     <string name="calls_allowed_toast">Звонки разрешены. Они станут возможны, когда собеседник тоже их разрешит.</string>
     <string name="calls_stopped_toast">Звонки отключены</string>
     <string name="calls_need_verification">Голосовые звонки возможны только с контактами, чей код безопасности вы проверили. Сначала сверьте его вместе.</string>
-    <string name="calls_waiting">%1$s ещё не разрешил(а) звонки с вами</string>
     <string name="calls_unavailable">Звонки в этом чате пока невозможны</string>
     <string name="call_status_calling">Вызов…</string>
     <string name="call_status_incoming">Входящий звонок</string>
-    <string name="call_status_connecting">Соединение…</string>
     <string name="call_ended">Звонок завершён</string>
     <string name="call_declined">Отклонён</string>
     <string name="call_busy">Занято</string>
@@ -473,10 +453,8 @@
     <string name="call_safety_hint">Прочитайте его друг другу. Если совпадает, между вами никого нет.</string>
     <string name="call_hidden_name">Звонок NiiX</string>
     <string name="notif_calls_channel">Звонки</string>
-    <string name="notif_call_ongoing_channel">Текущий звонок</string>
     <string name="notif_incoming_call">Входящий звонок</string>
     <string name="notif_missed_call">Пропущенный звонок</string>
-    <string name="notif_call_in_progress">Идёт звонок</string>
     <string name="call_ring_title">Чтобы звонки звонили как надо</string>
     <string name="call_ring_full_screen">Чтобы звонок оставался на экране, пока вы не ответите или не отклоните его, NiiX нужно разрешение на полноэкранные уведомления. Без него Android скрывает входящий звонок через несколько секунд, хотя он продолжает звонить в панели уведомлений.\n\nНа следующем экране включите полноэкранные уведомления для NiiX.</string>
     <string name="call_ring_notifications_off">Уведомления NiiX выключены, поэтому входящие звонки не могут звонить. Включите их, чтобы отвечать на звонки.</string>

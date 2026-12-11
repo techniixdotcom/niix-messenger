@@ -17,12 +17,8 @@ required-features = ["cli"]
 [features]
 cli = ["uniffi/cli"]
 
-# The workspace forbids `unsafe`. This crate can't inherit that: the code UniFFI generates to
-# cross into Kotlin is unsafe by nature. Nothing hand-written here is, and the rest of the
-# workspace's rules are repeated below.
 [lints.rust]
 unsafe_code = "deny"
-missing_docs = "warn"
 
 [lints.clippy]
 unwrap_used = "deny"

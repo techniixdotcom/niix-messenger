@@ -5,10 +5,9 @@ import com.journeyapps.barcodescanner.DecoratedBarcodeView
 import com.journeyapps.barcodescanner.camera.CameraSettings
 
 class PortraitCaptureActivity : CaptureActivity() {
-
+    // ---- Lifecycle ----
     override fun onResume() {
         super.onResume()
-        // The scanner shows a live camera feed and the code being scanned.
         applyScreenshotPolicy()
     }
 

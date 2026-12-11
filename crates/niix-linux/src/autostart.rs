@@ -1,23 +1,14 @@
-//! Starting at login, hidden in the tray.
-//!
-//! In a Flatpak the desktop's Background portal is asked, which shows the user what is being
-//! allowed and writes the entry itself. Outside one, an entry is written to
-//! `~/.config/autostart`, which every freedesktop desktop reads.
-
 use std::path::PathBuf;
 
 use gtk::glib::prelude::ToVariant;
 use gtk::{gio, glib};
 
-/// The flag NiiX is started with at login: no window, only the tray.
 pub const HIDDEN_FLAG: &str = "--background";
 
-fn entry_path() -> Option<PathBuf> {
-    Some(glib::user_config_dir().join("autostart").join(format!("{}.desktop", crate::APP_ID)))
+fn entry_path() -> PathBuf {
+    glib::user_config_dir().join("autostart").join(format!("{}.desktop", crate::APP_ID))
 }
 
-/// Quotes one argument for a desktop entry's `Exec` line, as the Desktop Entry Specification
-/// says.
 fn quoted(argument: &str) -> String {
     let mut out = String::from('"');
     for c in argument.chars() {
@@ -27,16 +18,14 @@ fn quoted(argument: &str) -> String {
         out.push(c);
     }
     out.push('"');
-    // The value as a whole is unescaped once more as a string: its backslashes are doubled.
     out.replace('\\', "\\\\")
 }
 
-/// Starts NiiX at login, or stops. Returns false if it couldn't be arranged.
 pub fn set(on: bool) -> bool {
     if crate::updates::in_flatpak() {
         return ask_portal(on);
     }
-    let Some(path) = entry_path() else { return false };
+    let path = entry_path();
     if !on {
         return std::fs::remove_file(&path).is_ok() || !path.exists();
     }
@@ -50,7 +39,6 @@ pub fn set(on: bool) -> bool {
     path.parent().is_some_and(|dir| std::fs::create_dir_all(dir).is_ok()) && std::fs::write(&path, entry).is_ok()
 }
 
-/// Asks the Background portal to start NiiX at login, or not.
 fn ask_portal(on: bool) -> bool {
     let Ok(bus) = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE) else { return false };
     let options = glib::VariantDict::new(None);
@@ -73,6 +61,7 @@ fn ask_portal(on: bool) -> bool {
     true
 }
 
+// ---- Tests ----
 #[cfg(test)]
 mod tests {
     use super::quoted;

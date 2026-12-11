@@ -85,7 +85,6 @@
                     <View android:layout_width="match_parent" android:layout_height="1dp"
                         android:layout_marginStart="16dp" android:background="?attr/niixDivider" />
 
-                    <!-- Rename for a contact, Add to contacts for a group member who isn't one. -->
                     <TextView android:id="@+id/row_rename" style="@style/SettingsRowTitle"
                         android:layout_width="match_parent"
                         android:background="?attr/selectableItemBackground" android:padding="16dp" />
@@ -121,7 +120,6 @@
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 
-            <!-- What a group admin can do about this member, when opened from group info. -->
             <com.google.android.material.card.MaterialCardView android:id="@+id/group_card" style="@style/SettingsCard"
                 android:layout_marginTop="14dp" android:visibility="gone">
                 <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">

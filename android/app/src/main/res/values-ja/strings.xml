@@ -44,9 +44,7 @@
     <string name="console_incorrect">パスコードが違います</string>
     <string name="step_setup_passcode">パスコードから鍵を導出（Argon2id、64 MiB）し、暗号化データベースを作成</string>
     <string name="step_setup_device">暗号化データベースを作成</string>
-    <string name="step_profile">プロフィールを保存</string>
     <string name="step_duress">緊急用パスコードを設定（Argon2id）</string>
-    <string name="step_keys">ID 鍵と Kyber-1024 プリキーを生成</string>
     <string name="step_ready">完了。Tor はバックグラウンドで接続します</string>
     <string name="step_unlock">鍵を導出（Argon2id、64 MiB）し、データベースを開く</string>
     <string name="step_open">暗号化データベースを開く</string>
@@ -57,7 +55,6 @@
     <string name="hint_duress_optional">緊急用パスコード（任意）</string>
     <string name="duress_invalid">緊急用パスコードは 6 桁以上で、パスコードと異なる必要があります</string>
     <string name="no_messages">まだメッセージはありません</string>
-    <string name="message_deleted">このメッセージは削除されました</string>
     <string name="attachment_label">[添付ファイル]</string>
     <string name="menu_my_code">マイコード</string>
     <string name="menu_block">連絡先をブロック</string>
@@ -109,7 +106,6 @@
     <string name="setting_remote_wipe_on">オン。指定した %1$d 人の連絡先がこの端末を消去できます。</string>
     <string name="remote_wipe_title">リモート消去</string>
     <string name="remote_wipe_explain">オンにすると、あなたが指定した連絡先がこの端末をリモートで消去できます。\n\nこの権限を持つのは指定した連絡先だけで、指定されると相手に通知されます。取り消しはすぐに反映されます。\n\n応答は一切返らないため、送信者は消去が行われたかどうか、この端末が存在するかどうかさえわかりません。</string>
-    <string name="remote_wipe_enable">オンにする</string>
     <string name="remote_wipe_disable">オフにする</string>
     <string name="toast_verify_no_identity">まだ確認できません。先にこの連絡先とメッセージをやり取りしてください。</string>
     <string name="remote_wipe_about">仕組み…</string>
@@ -118,7 +114,6 @@
     <string name="remote_wipe_send_body">%1$s に端末上のすべてを消去するよう要求します。\n\nこの操作は取り消せず、確認も届きません。消去された端末は電源が切れている端末とまったく同じに見えます。</string>
     <string name="remote_wipe_send_confirm">消去リクエストを送信</string>
     <string name="remote_wipe_sent">リクエストを送信しました。仕様上、確認は届きません。</string>
-    <string name="remote_wipe_no_identity">権限を相手の ID に結び付けるため、先にこの連絡先とメッセージをやり取りしてください。</string>
     <string name="remote_wipe_nominate">連絡先を指定…</string>
     <string name="remote_wipe_manage">指定した連絡先…</string>
     <string name="remote_wipe_none_nominated">まだ連絡先を指定していません</string>
@@ -271,7 +266,6 @@
     <string name="group_add_members">メンバーを追加</string>
     <string name="group_promote">管理者にする</string>
     <string name="group_remove">グループから外す</string>
-    <string name="group_not_admin">この操作はグループ管理者のみ行えます</string>
     <string name="group_no_candidates">追加できる連絡先が他にありません</string>
     <string name="group_leave">グループを退出</string>
     <string name="group_leave_desc">このグループとメッセージをこの端末から削除します</string>
@@ -312,15 +306,6 @@
     <string name="enable_passcode_title">パスコードを設定</string>
     <string name="error_unknown">不明なエラー</string>
     <string name="update_no_changelog">（リリースノートはありません）</string>
-    <string name="install_err_missing">ダウンロードしたアップデートが見つからないか、空です。</string>
-    <string name="install_err_start">インストールを開始できませんでした: %1$s</string>
-    <string name="install_cancelled">インストールをキャンセルしました。</string>
-    <string name="install_blocked">Android がインストールをブロックしました%1$s。機種によっては、設定 › アプリ › 特別なアプリアクセス で、このアプリに提供元不明のアプリのインストールを許可する必要があります。</string>
-    <string name="install_conflict">このアップデートはインストール済みのバージョンと競合しています%1$s。通常、この端末のアプリとは別の鍵で署名されていることを意味し、Android はそれをアップデートとして受け付けません。先に設定からバックアップを書き出し、アプリをアンインストールして再インストールしてください。その後はアップデートできます。</string>
-    <string name="install_incompatible">このアップデートはこの端末に対応していません%1$s。</string>
-    <string name="install_invalid">Android がアップデートファイルを無効と判断しました%1$s。バージョン番号がインストール済みより大きくない場合によく起こります。</string>
-    <string name="install_storage">アップデートをインストールする空き容量が足りません%1$s。</string>
-    <string name="install_failed">インストールに失敗しました（コード %1$d）%2$s。</string>
     <string name="onboarding_link">既存のアカウントにリンク</string>
     <string name="link_title">この端末をリンク</string>
     <string name="link_waiting_network">Tor に接続しています…</string>
@@ -341,7 +326,6 @@
     <string name="devices_linked">端末をリンクしました</string>
     <string name="devices_not_link_code">リンク用のコードではありません。新しい端末に表示されたコードを読み取ってください。</string>
     <string name="devices_too_many">このアカウントはすでに %1$d 台の端末にあります</string>
-    <string name="devices_unreachable">新しい端末に接続できませんでした。コードを表示したまま、もう一度お試しください。</string>
     <string name="scan_link_prompt">新しい端末のコードを読み取る</string>
     <string name="devices_join">この端末を別のアカウントにリンク</string>
     <string-array name="decoy_names">
@@ -399,7 +383,6 @@
     <string name="stopped_notice_dismiss">今はしない</string>
     <string name="setting_announce_online">オンラインに戻ったら連絡先に知らせる</string>
     <string name="setting_announce_online_desc">再接続後、連絡先にごく小さなメッセージが届き、相手の端末があなた宛てに保留していたものをすぐに送ります。初期設定はオフ：あなたがオンラインになったことが相手にわかります。</string>
-    <string name="install_samsung_auto_blocker">Samsung の端末では、たいてい「自動ブロッカー」が原因です。Galaxy Store と Play Store のアプリしか許可しません。設定 › セキュリティとプライバシー › 自動ブロッカー でオフにしてアップデートし、必要ならまたオンにしてください。</string>
     <string name="inactivity_wipe_after">%1$s使われなかったら</string>
     <plurals name="duration_days">
         <item quantity="other">%1$d 日</item>
@@ -427,7 +410,6 @@
     <string name="attachment_kind_audio">音声</string>
     <string name="certificate_unknown">不明</string>
 
-    <!-- Voice calls -->
     <string name="menu_voice_call">音声通話</string>
     <string name="menu_calls_allow">音声通話を許可</string>
     <string name="menu_calls_stop">音声通話の許可をやめる</string>
@@ -437,11 +419,9 @@
     <string name="calls_allowed_toast">通話を許可しました。相手も許可すると通話できます。</string>
     <string name="calls_stopped_toast">通話を停止しました</string>
     <string name="calls_need_verification">音声通話は、安全番号を確認済みの連絡先とだけ可能です。まず相手と一緒に確認してください。</string>
-    <string name="calls_waiting">%1$s さんはまだあなたとの通話を許可していません</string>
     <string name="calls_unavailable">このチャットではまだ通話できません</string>
     <string name="call_status_calling">発信中…</string>
     <string name="call_status_incoming">着信</string>
-    <string name="call_status_connecting">接続中…</string>
     <string name="call_ended">通話終了</string>
     <string name="call_declined">拒否されました</string>
     <string name="call_busy">話し中</string>
@@ -464,10 +444,8 @@
     <string name="call_safety_hint">お互いに読み上げてください。一致すれば、間に誰もいません。</string>
     <string name="call_hidden_name">NiiX 通話</string>
     <string name="notif_calls_channel">通話</string>
-    <string name="notif_call_ongoing_channel">通話中</string>
     <string name="notif_incoming_call">着信</string>
     <string name="notif_missed_call">不在着信</string>
-    <string name="notif_call_in_progress">通話中</string>
     <string name="call_ring_title">着信を正しく鳴らす</string>
     <string name="call_ring_full_screen">応答または拒否するまで着信を画面に表示し続けるには、NiiX に全画面通知の権限が必要です。権限がないと、Android は数秒後に着信を隠します（通知シェードでは鳴り続けます）。\n\n次の画面で NiiX の全画面通知をオンにしてください。</string>
     <string name="call_ring_notifications_off">NiiX の通知がオフのため、着信を鳴らせません。電話に出られるよう通知をオンにしてください。</string>

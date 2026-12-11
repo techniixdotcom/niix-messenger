@@ -124,6 +124,7 @@
  "The contact and the chat are deleted from this computer. If they write again, they show up as someone new.": "联系人和聊天将从这台电脑上删除。如果对方再次发消息，会显示为新的人。",
  "The data folder can't be created: {problem}": "无法创建数据文件夹：{problem}",
  "The device key can't be saved: {problem}": "无法保存设备密钥：{problem}",
+ "The device key could not be removed.": "无法删除设备密钥。",
  "The device key could not be saved.": "无法保存设备密钥。",
  "The device key file is damaged.": "设备密钥文件已损坏。",
  "The device key is missing from the keystore.": "密钥库中缺少设备密钥。",

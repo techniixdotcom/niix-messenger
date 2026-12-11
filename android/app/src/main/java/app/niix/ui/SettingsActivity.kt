@@ -1,7 +1,5 @@
 package app.niix.ui
 
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -33,7 +31,6 @@ import uniffi.niix_ffi.Niix
 import uniffi.niix_ffi.PrefsInfo
 
 class SettingsActivity : SecureActivity() {
-
     private lateinit var requirePasscodeListener: CompoundButton.OnCheckedChangeListener
 
     private val exportPicker = registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
@@ -43,6 +40,7 @@ class SettingsActivity : SecureActivity() {
         uri?.let { promptBackupPassphrase(exporting = false, uri = it) }
     }
 
+    // ---- Lifecycle ----
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val core = app.niix
@@ -51,14 +49,9 @@ class SettingsActivity : SecureActivity() {
             return
         }
         setContentView(R.layout.activity_settings)
-        // Back goes through the dispatcher like the other screens. With predictive back,
-        // onBackPressed() isn't called at all, so the gesture would leave Settings from inside a
-        // section.
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() = navigateBack()
         })
-        // Same as the system back button: from a section back to the list, from the list out of
-        // settings.
         findViewById<MaterialToolbar>(R.id.toolbar).setNavigationOnClickListener { navigateBack() }
 
         val prefs = runCatching { core.prefs() }.getOrNull()
@@ -154,7 +147,6 @@ class SettingsActivity : SecureActivity() {
 
         wireCategoryMenu()
         setUpThemeOptions()
-        // Recreated in a new theme, or brought back after Android ended it: the same section again.
         savedInstanceState?.getInt(STATE_SECTION)
             ?.takeIf { id -> categories.any { it.second == id } }
             ?.let { showSection(it) }
@@ -179,12 +171,7 @@ class SettingsActivity : SecureActivity() {
                 .setTitle(R.string.setting_donate)
                 .setMessage(getString(R.string.donate_monero_body, address))
                 .setPositiveButton(R.string.donate_copy) { _, _ ->
-                    // Copy the address instead of opening a monero: link, which would hand it to
-                    // whatever random app claims the scheme. Pasting it into their own wallet keeps
-                    // that choice with the user.
-                    val clip = ClipData.newPlainText("Monero address", address)
-                    getSystemService(ClipboardManager::class.java)?.setPrimaryClip(clip)
-                    toast(getString(R.string.donate_copied))
+                    copyText(address, R.string.donate_copied)
                 }
                 .setNegativeButton(R.string.dialog_ok, null)
                 .show()
@@ -199,7 +186,6 @@ class SettingsActivity : SecureActivity() {
             )
     }
 
-    /** A switch for a setting the core keeps on its own, read now and written when flipped. */
     private fun coreSwitch(id: Int, read: (Niix) -> Boolean, write: (Niix, Boolean) -> Unit) {
         val switch = findViewById<MaterialSwitch>(id)
         val listener = CompoundButton.OnCheckedChangeListener { _, checked -> withCore({ write(it, checked) }) }
@@ -207,10 +193,6 @@ class SettingsActivity : SecureActivity() {
         setSwitchChecked(switch, current, listener)
     }
 
-    /**
-     * Changes the settings the core keeps together, from what they are now rather than from when
-     * the screen opened, so two changes in a row don't undo each other.
-     */
     private fun updatePrefs(change: (PrefsInfo) -> PrefsInfo, done: () -> Unit = {}) {
         withCore({ core -> core.setPrefs(change(core.prefs())) }) { done() }
     }
@@ -224,10 +206,6 @@ class SettingsActivity : SecureActivity() {
             .joinToString(":") { "%02X".format(it) }
     }.getOrNull() ?: getString(R.string.certificate_unknown)
 
-    /**
-     * Category id to the section it shows. One list, so a category can't exist without a section or
-     * point at the wrong one.
-     */
     private val categories = listOf(
         R.id.cat_privacy to R.id.section_privacy,
         R.id.cat_security to R.id.section_security,
@@ -237,19 +215,15 @@ class SettingsActivity : SecureActivity() {
         R.id.cat_theme to R.id.section_theme,
     )
 
-    /** The section on screen, or null for the list, kept when the screen is recreated. */
     private var openSection: Int? = null
 
     private fun wireCategoryMenu() {
-        // Profile has its own screen, the same one the avatar on the home screen opens.
         findViewById<LinearLayout>(R.id.cat_profile).setOnClickListener {
             startActivity(Intent(this, ProfileActivity::class.java))
         }
         categories.forEach { (catId, sectionId) ->
             findViewById<LinearLayout>(catId).setOnClickListener { showSection(sectionId) }
         }
-        // The Play build has no updater (Play doesn't allow apps to update themselves), so
-        // Updates isn't offered at all rather than showing controls that could do nothing.
         if (!Updater.available(app.niix)) {
             findViewById<View>(R.id.cat_updates).visibility = View.GONE
             findViewById<View>(R.id.cat_updates_divider).visibility = View.GONE
@@ -272,7 +246,6 @@ class SettingsActivity : SecureActivity() {
         categories.forEach { (catId, id) ->
             findViewById<LinearLayout>(id).visibility =
                 if (id == sectionId) View.VISIBLE else View.GONE
-            // Show which section is open.
             if (id == sectionId) {
                 findViewById<MaterialToolbar>(R.id.toolbar).title = getString(categoryTitleFor(catId))
             }
@@ -293,12 +266,6 @@ class SettingsActivity : SecureActivity() {
         openSection?.let { outState.putInt(STATE_SECTION, it) }
     }
 
-    /**
-     * One row per theme: a swatch of its background ringed in its colour, its name, and a mark on
-     * the one in use. Choosing one changes the icon straight away and recreates this screen in the
-     * new theme; screens behind it follow when they come back. Switching to or from Light changes
-     * day and night mode, which recreates every open screen by itself.
-     */
     private fun setUpThemeOptions() {
         val list = findViewById<LinearLayout>(R.id.theme_options)
         val current = NiixTheme.current(this)
@@ -356,10 +323,6 @@ class SettingsActivity : SecureActivity() {
         if (theme.isLight == previous.isLight) recreate()
     }
 
-    /**
-     * Both back controls come through here so they can't behave differently: section to list, list
-     * to out of settings.
-     */
     private fun navigateBack() {
         if (findViewById<LinearLayout>(R.id.settings_menu).visibility != View.VISIBLE) {
             showMenu()
@@ -377,11 +340,7 @@ class SettingsActivity : SecureActivity() {
             .setTitle(R.string.setting_diagnostics)
             .setMessage(text)
             .setPositiveButton(R.string.diagnostics_copy) { _, _ ->
-                val clipboard = getSystemService(ClipboardManager::class.java)
-                // A plain label on purpose: Android 13+ previews copied content, and a descriptive
-                // label would announce which app this is.
-                clipboard?.setPrimaryClip(ClipData.newPlainText("diagnostics", text))
-                toast(getString(R.string.diagnostics_copied))
+                copyText(text, R.string.diagnostics_copied)
             }
             .setNegativeButton(R.string.dialog_cancel, null)
             .show()
@@ -459,10 +418,6 @@ class SettingsActivity : SecureActivity() {
         }
     }
 
-    /**
-     * Remote wipe is on while at least one contact is nominated. "Wipe another device" doesn't
-     * depend on it: you shouldn't have to expose your own phone just to be able to wipe another.
-     */
     private fun remoteWipeDialog() {
         withCore({ core -> core.contacts() }) { contacts ->
             val nominated = contacts.filter { it.mayWipe }
@@ -481,8 +436,6 @@ class SettingsActivity : SecureActivity() {
                     getString(R.string.remote_wipe_about),
                 )
             }
-            // No setMessage: AlertDialog shows either a message or a list, and setting both
-            // silently drops the list. The explanation goes in as the last item instead.
             niixDialog(this)
                 .setTitle(R.string.remote_wipe_title)
                 .setItems(options) { _, which ->
@@ -529,7 +482,6 @@ class SettingsActivity : SecureActivity() {
             .setTitle(R.string.remote_wipe_send)
             .setMessage(getString(R.string.remote_wipe_send_body, contact.name))
             .setPositiveButton(R.string.remote_wipe_send_confirm) { _, _ ->
-                // "Sent", not "wiped": nothing comes back, so anything stronger would be a guess.
                 withCore({ it.wipeContact(contact.id) }) { toast(getString(R.string.remote_wipe_sent)) }
             }
             .setNegativeButton(R.string.dialog_cancel, null)
@@ -545,7 +497,6 @@ class SettingsActivity : SecureActivity() {
         niixDialog(this)
             .setTitle(R.string.remote_wipe_nominate)
             .setItems(labels.toTypedArray()) { _, which ->
-                // They are told straight away; until they know, they can't act on it.
                 withCore({ it.setMayWipe(candidates[which].id, true) }) {
                     refreshRemoteWipeStatus()
                     toast(getString(R.string.remote_wipe_nominated_toast))
@@ -555,10 +506,6 @@ class SettingsActivity : SecureActivity() {
             .show()
     }
 
-    /**
-     * Revoking is what you need most here (a nominated contact's phone might be compromised), so
-     * it's one tap away on the same screen.
-     */
     private fun manageNominationsDialog(nominated: List<ContactInfo>) {
         if (nominated.isEmpty()) {
             toast(getString(R.string.remote_wipe_none_nominated))
@@ -568,7 +515,6 @@ class SettingsActivity : SecureActivity() {
         niixDialog(this)
             .setTitle(R.string.remote_wipe_manage)
             .setItems(labels.toTypedArray()) { _, which ->
-                // They hear about it too, or their app keeps offering a wipe this device won't accept.
                 withCore({ it.setMayWipe(nominated[which].id, false) }) {
                     refreshRemoteWipeStatus()
                     toast(getString(R.string.remote_wipe_revoked))
@@ -583,14 +529,7 @@ class SettingsActivity : SecureActivity() {
             .setTitle(R.string.wipe_now_title)
             .setMessage(R.string.wipe_now_body)
             .setPositiveButton(R.string.wipe_now_confirm) { _, _ ->
-                val core = app.niix ?: return@setPositiveButton
-                lifecycleScope.launch {
-                    withContext(Dispatchers.IO) {
-                        runCatching { core.wipeEverywhere() }.onFailure { runCatching { core.wipe() } }
-                    }
-                    toast(getString(R.string.wipe_now_done))
-                    wiped(this@SettingsActivity)
-                }
+                wipeEverything { toast(R.string.wipe_now_done) }
             }
             .setNegativeButton(R.string.dialog_cancel, null)
             .showDestructive()
@@ -611,7 +550,6 @@ class SettingsActivity : SecureActivity() {
                 .setView(pad(field))
                 .setPositiveButton(R.string.dialog_ok) { _, _ ->
                     val lines = field.text.toString().split('\n', ',', ' ').map { it.trim() }.filter { it.isNotEmpty() }
-                    // None means the defaults: an empty list would leave nowhere to be reached.
                     withCore({ core -> core.setRelays(lines); core.relays() }) { saved ->
                         toast(
                             if (saved.isEmpty()) getString(R.string.toast_nostr_relays_none)
@@ -629,7 +567,6 @@ class SettingsActivity : SecureActivity() {
         }
     }
 
-    /** The duress passcode: needs a passcode of its own to differ from, which it must. */
     private fun duressDialog() {
         val core = app.niix ?: return
         if (!core.hasPasscode()) {
@@ -671,7 +608,6 @@ class SettingsActivity : SecureActivity() {
             return
         }
         val core = app.niix ?: return
-        // Updates go over Tor unless that's been turned off, so Tor has to be up first.
         val overTor = runCatching { core.prefs().updateOverTor }.getOrDefault(true)
         if (overTor && runCatching { core.torProgress()?.ready }.getOrNull() != true) {
             toast(getString(R.string.update_not_connected))
@@ -711,13 +647,6 @@ class SettingsActivity : SecureActivity() {
         return uri.toString()
     }
 
-    /**
-     * A backup holds the identity keys and every message, and once it leaves the phone nothing but
-     * this passphrase protects it; there's no hardware secret to lean on. So it's free text with a
-     * real minimum, not a PIN, and it's typed twice on export, where a typo would make the backup
-     * useless. Importing replaces the account here, so it asks for the passcode the restored
-     * account opens with when this one has one.
-     */
     private fun promptBackupPassphrase(exporting: Boolean, uri: Uri) {
         fun passphraseField(hint: Int) = EditText(this).apply {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
@@ -776,7 +705,6 @@ class SettingsActivity : SecureActivity() {
                         },
                     )
                     if (!exporting && result.isSuccess) {
-                        // Everything on screen belonged to the account that was replaced.
                         startActivity(
                             Intent(this@SettingsActivity, HomeActivity::class.java)
                                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
@@ -816,7 +744,6 @@ class SettingsActivity : SecureActivity() {
             if (hours == 0) getString(R.string.inactivity_wipe_off) else getString(R.string.inactivity_wipe_after, wipeDuration(hours))
     }
 
-    /** "6 hours" under a day, "3 days" from a day up. */
     private fun wipeDuration(hours: Int): String =
         if (hours < 24) {
             resources.getQuantityString(R.plurals.duration_hours, hours, hours)
@@ -824,11 +751,6 @@ class SettingsActivity : SecureActivity() {
             resources.getQuantityString(R.plurals.duration_days, hours / 24, hours / 24)
         }
 
-    /**
-     * A slider from off through 3 hours to 7 days, in steps that get longer as it goes: hours
-     * matter at the short end and nobody needs 101 hours. Saved only on Save. A longer setting
-     * from 1.0.1 (14 or 30 days) still shows as itself and stays until the slider is moved.
-     */
     private fun inactivityWipeDialog() {
         val current = runCatching { app.niix?.prefs()?.wipeAfterHours?.toInt() }.getOrNull() ?: 0
         val density = resources.displayMetrics.density
@@ -888,7 +810,6 @@ class SettingsActivity : SecureActivity() {
         inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
     }
 
-    /** A passcode field with NiiX's number pad under it: a passcode never reaches another keyboard. */
     private fun passcodePad(field: EditText): LinearLayout {
         val panel = keyboardPanel()
         NiixKeyboardController(this, panel).attach(field, digits = true)
@@ -913,10 +834,6 @@ class SettingsActivity : SecureActivity() {
         addView(view)
     }
 
-    /**
-     * Opens a link in the browser. An embedded webview would be an odd thing for a messenger that
-     * avoids servers.
-     */
     private fun openInBrowser(url: Int) {
         runCatching { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(getString(url)))) }
             .onFailure { toast(getString(R.string.setting_source_no_browser)) }
@@ -926,7 +843,6 @@ class SettingsActivity : SecureActivity() {
         const val MIN_BACKUP_PASSPHRASE = 12
         const val STATE_SECTION = "open_section"
 
-        /** The slider's stops for the inactivity wipe: off, then 3 hours up to 7 days. */
         val WIPE_STOPS_HOURS = intArrayOf(0, 3, 6, 12, 24, 48, 72, 96, 120, 144, 168)
     }
 }

@@ -44,9 +44,7 @@
     <string name="console_incorrect">رمز نادرست</string>
     <string name="step_setup_passcode">استخراج کلید از رمز (Argon2id، ۶۴ MiB) و ساختن پایگاه‌دادهٔ رمزگذاری‌شده</string>
     <string name="step_setup_device">ساختن پایگاه‌دادهٔ رمزگذاری‌شده</string>
-    <string name="step_profile">ذخیرهٔ نمایه</string>
     <string name="step_duress">تنظیم رمز اضطراری (Argon2id)</string>
-    <string name="step_keys">تولید کلیدهای هویت و پیش‌کلیدهای Kyber-1024</string>
     <string name="step_ready">انجام شد؛ Tor در پس‌زمینه وصل می‌شود</string>
     <string name="step_unlock">استخراج کلید (Argon2id، ۶۴ MiB) و باز کردن پایگاه‌داده</string>
     <string name="step_open">باز کردن پایگاه‌دادهٔ رمزگذاری‌شده</string>
@@ -57,7 +55,6 @@
     <string name="hint_duress_optional">رمز اضطراری (اختیاری)</string>
     <string name="duress_invalid">رمز اضطراری باید دست‌کم ۶ رقم و متفاوت از رمز شما باشد</string>
     <string name="no_messages">هنوز پیامی نیست</string>
-    <string name="message_deleted">این پیام حذف شد</string>
     <string name="attachment_label">[پیوست]</string>
     <string name="menu_my_code">کد من</string>
     <string name="menu_block">مسدود کردن مخاطب</string>
@@ -109,7 +106,6 @@
     <string name="setting_remote_wipe_on">روشن. %1$d مخاطب تعیین‌شده می‌توانند این دستگاه را پاک کنند.</string>
     <string name="remote_wipe_title">پاک‌سازی از راه دور</string>
     <string name="remote_wipe_explain">وقتی روشن است، مخاطبی که تعیین می‌کنید می‌تواند این دستگاه را از راه دور پاک کند.\n\nفقط مخاطبانی که تعیین می‌کنید چنین اجازه‌ای دارند و هنگام تعیین شدن باخبر می‌شوند. لغو اجازه بی‌درنگ اعمال می‌شود.\n\nهیچ‌چیز برگردانده نمی‌شود، پس فرستنده نمی‌تواند بفهمد پاک‌سازی انجام شد یا حتی این دستگاه وجود دارد.</string>
-    <string name="remote_wipe_enable">روشن کردن</string>
     <string name="remote_wipe_disable">خاموش کردن</string>
     <string name="toast_verify_no_identity">هنوز نمی‌توان تأیید کرد. اول با این مخاطب پیامی ردوبدل کنید.</string>
     <string name="remote_wipe_about">چگونه کار می‌کند…</string>
@@ -118,7 +114,6 @@
     <string name="remote_wipe_send_body">از %1$s خواسته می‌شود همه‌چیز روی دستگاهش را پاک کند.\n\nاین کار برگشت‌پذیر نیست و هیچ تأییدی دریافت نمی‌کنید: دستگاه پاک‌شده درست مانند دستگاه خاموش به نظر می‌رسد.</string>
     <string name="remote_wipe_send_confirm">ارسال درخواست پاک‌سازی</string>
     <string name="remote_wipe_sent">درخواست فرستاده شد. عمداً هیچ تأییدی در کار نیست.</string>
-    <string name="remote_wipe_no_identity">اول با این مخاطب پیامی ردوبدل کنید تا اجازه به هویت او گره بخورد.</string>
     <string name="remote_wipe_nominate">تعیین یک مخاطب…</string>
     <string name="remote_wipe_manage">مخاطبان تعیین‌شده…</string>
     <string name="remote_wipe_none_nominated">هنوز مخاطبی تعیین نشده</string>
@@ -271,7 +266,6 @@
     <string name="group_add_members">افزودن اعضا</string>
     <string name="group_promote">ارتقا به مدیر</string>
     <string name="group_remove">حذف از گروه</string>
-    <string name="group_not_admin">فقط مدیران گروه می‌توانند این کار را بکنند</string>
     <string name="group_no_candidates">مخاطب دیگری برای افزودن نیست</string>
     <string name="group_leave">ترک گروه</string>
     <string name="group_leave_desc">این گروه و پیام‌هایش از این دستگاه حذف شود</string>
@@ -312,15 +306,6 @@
     <string name="enable_passcode_title">تنظیم رمز</string>
     <string name="error_unknown">خطای ناشناخته</string>
     <string name="update_no_changelog">(بدون یادداشت تغییرات)</string>
-    <string name="install_err_missing">به‌روزرسانی بارگیری‌شده وجود ندارد یا خالی است.</string>
-    <string name="install_err_start">آغاز نصب ممکن نشد: %1$s</string>
-    <string name="install_cancelled">نصب لغو شد.</string>
-    <string name="install_blocked">اندروید نصب را مسدود کرد%1$s. در برخی گوشی‌ها باید به این برنامه اجازهٔ نصب برنامه‌های ناشناس بدهید، در تنظیمات › برنامه‌ها › دسترسی ویژه.</string>
-    <string name="install_conflict">این به‌روزرسانی با نسخهٔ نصب‌شده ناسازگار است%1$s. معمولاً یعنی با کلیدی غیر از کلید برنامهٔ روی این دستگاه امضا شده، و اندروید هرگز این را به‌عنوان به‌روزرسانی نمی‌پذیرد. اول از تنظیمات یک پشتیبان برون‌بری کنید، سپس برنامه را حذف و دوباره نصب کنید؛ پس از آن به‌روزرسانی‌ها کار می‌کنند.</string>
-    <string name="install_incompatible">این به‌روزرسانی با این دستگاه سازگار نیست%1$s.</string>
-    <string name="install_invalid">اندروید فایل به‌روزرسانی را نامعتبر دانست%1$s. اگر شمارهٔ نسخه از نسخهٔ نصب‌شده بالاتر نباشد، علت معمول همین است.</string>
-    <string name="install_storage">فضای خالی برای نصب به‌روزرسانی کافی نیست%1$s.</string>
-    <string name="install_failed">نصب ناموفق بود (کد %1$d)%2$s.</string>
     <string name="onboarding_link">پیوند به حسابی که از قبل دارید</string>
     <string name="link_title">پیوند این دستگاه</string>
     <string name="link_waiting_network">در حال اتصال به Tor…</string>
@@ -341,7 +326,6 @@
     <string name="devices_linked">دستگاه پیوند شد</string>
     <string name="devices_not_link_code">این کد پیوند نیست. کدی را که روی دستگاه تازه نمایش داده می‌شود اسکن کنید.</string>
     <string name="devices_too_many">این حساب هم‌اکنون روی %1$d دستگاه است</string>
-    <string name="devices_unreachable">دسترسی به دستگاه تازه ممکن نشد. کد آن را روی صفحه نگه دارید و دوباره تلاش کنید.</string>
     <string name="scan_link_prompt">کد روی دستگاه تازه را اسکن کنید</string>
     <string name="devices_join">پیوند این دستگاه به حسابی دیگر</string>
     <string-array name="decoy_names">
@@ -399,7 +383,6 @@
     <string name="stopped_notice_dismiss">الان نه</string>
     <string name="setting_announce_online">وقتی دوباره آنلاین شدم به مخاطبان خبر بده</string>
     <string name="setting_announce_online_desc">پس از اتصال دوباره، مخاطبانتان پیامی بسیار کوچک می‌گیرند تا گوشی‌شان آنچه منتظر شما بود را فوراً بفرستد. به‌طور پیش‌فرض خاموش است: به آن‌ها نشان می‌دهد چه زمانی آنلاین می‌شوید.</string>
-    <string name="install_samsung_auto_blocker">در گوشی‌های سامسونگ معمولاً علتش Auto Blocker است که فقط برنامه‌های Galaxy Store و Play Store را مجاز می‌داند. آن را در تنظیمات › امنیت و حریم خصوصی › Auto Blocker خاموش کنید، به‌روزرسانی کنید و اگر خواستید دوباره روشنش کنید.</string>
     <string name="inactivity_wipe_after">پس از %1$s بدون استفاده</string>
     <plurals name="duration_days">
         <item quantity="one">%1$d روز</item>
@@ -430,7 +413,6 @@
     <string name="attachment_kind_audio">صدا</string>
     <string name="certificate_unknown">نامشخص</string>
 
-    <!-- Voice calls -->
     <string name="menu_voice_call">تماس صوتی</string>
     <string name="menu_calls_allow">اجازهٔ تماس صوتی</string>
     <string name="menu_calls_stop">لغو اجازهٔ تماس صوتی</string>
@@ -440,11 +422,9 @@
     <string name="calls_allowed_toast">تماس مجاز شد. وقتی طرف مقابل هم اجازه دهد، تماس ممکن می‌شود.</string>
     <string name="calls_stopped_toast">تماس‌ها متوقف شد</string>
     <string name="calls_need_verification">تماس صوتی فقط با مخاطبانی ممکن است که شمارهٔ امنیتی‌شان را تأیید کرده‌اید. اول آن را با او بررسی کنید.</string>
-    <string name="calls_waiting">%1$s هنوز اجازهٔ تماس با شما را نداده است</string>
     <string name="calls_unavailable">تماس در این گفتگو هنوز ممکن نیست</string>
     <string name="call_status_calling">در حال تماس…</string>
     <string name="call_status_incoming">تماس ورودی</string>
-    <string name="call_status_connecting">در حال اتصال…</string>
     <string name="call_ended">تماس پایان یافت</string>
     <string name="call_declined">رد شد</string>
     <string name="call_busy">مشغول</string>
@@ -467,10 +447,8 @@
     <string name="call_safety_hint">آن را برای هم بخوانید. اگر یکسان است، کسی میان شما نیست.</string>
     <string name="call_hidden_name">تماس NiiX</string>
     <string name="notif_calls_channel">تماس‌ها</string>
-    <string name="notif_call_ongoing_channel">تماس جاری</string>
     <string name="notif_incoming_call">تماس ورودی</string>
     <string name="notif_missed_call">تماس از دست رفته</string>
-    <string name="notif_call_in_progress">تماس در جریان است</string>
     <string name="call_ring_title">تماس‌ها درست زنگ بخورند</string>
     <string name="call_ring_full_screen">برای اینکه تماس تا وقتی پاسخ دهید یا رد کنید روی صفحه بماند، NiiX به اجازهٔ نمایش اعلان‌های تمام‌صفحه نیاز دارد. بدون آن، Android تماس ورودی را پس از چند ثانیه پنهان می‌کند، هرچند در کشوی اعلان‌ها همچنان زنگ می‌خورد.\n\nدر صفحهٔ بعد، اعلان‌های تمام‌صفحه را برای NiiX روشن کنید.</string>
     <string name="call_ring_notifications_off">اعلان‌های NiiX خاموش است، پس تماس‌های ورودی نمی‌توانند زنگ بخورند. برای پاسخ دادن به تماس‌ها آن‌ها را روشن کنید.</string>

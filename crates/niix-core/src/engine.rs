@@ -1,20 +1,3 @@
-//! Sending and receiving.
-//!
-//! The engine is what an app talks to. It owns the database, the account and the transport, and
-//! does three things:
-//!
-//! - **Sending.** A message is written to the database and to the *outbox* in one step, then
-//!   delivered when the other device can be reached. Until that device says it has stored the
-//!   message, it stays in the outbox and is tried again, with growing pauses, for as long as it
-//!   takes. Closing the app loses nothing.
-//! - **Receiving.** Each connection from another device is served on its own task: its pre-key
-//!   bundle requests are answered and its deliveries decrypted, stored and acknowledged, in that
-//!   order, so an acknowledged message is always a stored one.
-//! - **Telling the app.** Everything that changes is announced on a channel of [`Event`]s.
-//!
-//! The database lock is never held across an `await`: every piece of work on it is a short,
-//! synchronous step.
-
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
@@ -26,7 +9,7 @@ use tokio::time::timeout;
 
 use crate::account::{Account, ContactCode};
 use crate::blob::{self, BlobError, BlobStore};
-use crate::db::Database;
+use crate::db::{Database, drop_setting, get_setting, put_setting};
 use crate::devices::{self, LinkCode, Me, Standing, Verified};
 use crate::onion::OnionAddress;
 use crate::proto::{self, AckStatus, Content, Frame, content, frame};
@@ -47,22 +30,13 @@ mod wipe;
 pub use calls::{CallEnd, CallId, CallInfo, CallQuality, CallState};
 pub use everyday::DecoyChat;
 
-/// The longest text one message may carry, in bytes.
 pub const MAX_TEXT_BYTES: usize = 32 * 1024;
-/// The longest name, in characters.
 pub const MAX_NAME_CHARS: usize = 64;
-/// The largest file one message may carry.
 pub const MAX_ATTACHMENT_BYTES: u64 = 100 * 1024 * 1024;
-/// The longest file name, in characters.
 pub const MAX_FILE_NAME_CHARS: usize = 200;
-/// How much ciphertext goes in one frame of an upload.
 const UPLOAD_CHUNK: usize = 128 * 1024;
-/// The longest disappearing-message timer: four weeks.
 pub const MAX_EXPIRE_SECS: u32 = 4 * 7 * 24 * 60 * 60;
-/// The longest voice message: fifteen minutes.
 pub const MAX_VOICE_MS: u32 = 15 * 60 * 1000;
-/// The most people a group may have, this device included. Every message goes to each of
-/// them separately, over Tor.
 pub const MAX_GROUP_MEMBERS: usize = 50;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(120);
@@ -70,123 +44,60 @@ const IO_TIMEOUT: Duration = Duration::from_secs(90);
 const IDLE_TIMEOUT: Duration = Duration::from_secs(180);
 const FIRST_RETRY_MILLIS: i64 = 5_000;
 const MAX_RETRY_MILLIS: i64 = 15 * 60 * 1000;
-/// While an identity change waits for the user, there is no point knocking often.
 const HOLD_RETRY_MILLIS: i64 = 60 * 60 * 1000;
 const MAX_IDLE_WAIT: Duration = Duration::from_secs(5 * 60);
 const MAX_READ_IDS: usize = 500;
-/// The most contacts and groups a device being linked is given; more would not fit in one
-/// message.
 const MAX_SNAPSHOT_CONTACTS: usize = 1000;
 const MAX_SNAPSHOT_GROUPS: usize = 200;
 const EVENT_BACKLOG: usize = 256;
 const SETTING_NAME: &str = "profile.name";
 const SETTING_READ_RECEIPTS: &str = "privacy.read_receipts";
 
-/// Something that changed, for the app to show.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
-    /// A message arrived.
-    MessageReceived {
-        /// The chat it is in.
-        conversation: Id,
-        /// The message.
-        message: Id,
-    },
-    /// A message moved on in its life (sent, read, failed).
-    MessageChanged {
-        /// The message.
-        message: Id,
-        /// Where it is now.
-        state: MessageState,
-    },
-    /// Someone new wrote. They are a request until the user accepts them.
-    ContactRequest {
-        /// The new contact.
-        contact: Id,
-    },
-    /// A contact's identity key is not the one on record. Nothing more is exchanged with them
-    /// until the user accepts the new key.
-    IdentityChanged {
-        /// The contact.
-        contact: Id,
-    },
-    /// A chat's disappearing-message timer changed.
-    TimerChanged {
-        /// The chat.
-        conversation: Id,
-    },
-    /// Messages reached the end of their timer and are gone.
+    MessageReceived { conversation: Id, message: Id },
+    MessageChanged { message: Id, state: MessageState },
+    ContactRequest { contact: Id },
+    IdentityChanged { contact: Id },
+    TimerChanged { conversation: Id },
     MessagesExpired,
-    /// A group's name, members or standing changed, or a group appeared.
-    GroupChanged {
-        /// The group's chat.
-        conversation: Id,
-    },
-    /// A message's file arrived, or turned out not to be coming.
-    AttachmentChanged {
-        /// The message.
-        message: Id,
-    },
-    /// Something this account sent or read from another of its devices: shown, not announced.
-    Synced {
-        /// The chat it is in.
-        conversation: Id,
-    },
-    /// This account's devices changed: one was linked or unlinked, this device was linked, or
-    /// this device was unlinked.
+    GroupChanged { conversation: Id },
+    AttachmentChanged { message: Id },
+    Synced { conversation: Id },
     DevicesChanged,
-    /// A contact was added, changed or deleted from another of this account's devices.
     ContactsChanged,
-    /// A call started, changed or ended.
     Call(CallInfo),
-    /// A wipe from afar was honoured: the app is to erase everything now.
     WipeRequested,
-    /// A contact said they are back online; what waited for them is going now.
     ContactOnline,
-    /// A message was deleted, here or by whoever wrote it.
-    MessageDeleted {
-        /// Its chat.
-        conversation: Id,
-    },
+    MessageDeleted { conversation: Id },
 }
 
-/// One of this account's devices, as the settings show them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeviceInfo {
-    /// Its address.
     pub address: OnionAddress,
-    /// True for the main device.
     pub main: bool,
-    /// True for this device.
     pub this: bool,
 }
 
-/// What the engine can refuse to do.
 #[derive(Debug, thiserror::Error)]
 pub enum EngineError {
-    /// No such contact, chat or message.
     #[error("not found")]
     NotFound,
-    /// The request doesn't make sense: an empty message, your own code, a name too long.
     #[error("invalid: {0}")]
     Invalid(&'static str),
-    /// The contact is already there with a different identity key than the code's.
     #[error("that address is already a contact with a different key")]
     KeyMismatch,
-    /// The file is larger than [`MAX_ATTACHMENT_BYTES`].
     #[error("the file is too large")]
     TooLarge,
-    /// The message's file isn't on this device (not received yet, or it never will be).
     #[error("the file isn't on this device")]
     NotHere,
-    /// Encryption failed.
     #[error(transparent)]
     Session(#[from] SessionError),
-    /// The database failed.
     #[error("storage error: {0}")]
     Storage(String),
 }
 
+// ---- EngineError ----
 impl From<rusqlite::Error> for EngineError {
     fn from(e: rusqlite::Error) -> Self {
         Self::Storage(e.to_string())
@@ -203,38 +114,30 @@ impl From<BlobError> for EngineError {
     }
 }
 
-/// A file about to be sent.
 #[derive(Debug, Clone, Copy)]
 pub struct NewFile<'a> {
-    /// How it should be shown.
     pub kind: AttachmentKind,
-    /// Its name. Any path in front is dropped.
     pub name: &'a str,
-    /// Its media type, such as `image/jpeg`.
     pub mime: &'a str,
-    /// For a voice message, its length.
     pub duration_ms: u32,
-    /// Text to send with it; may be empty.
     pub caption: &'a str,
-    /// The message in the same chat this answers, if it is a reply.
     pub reply_to: Option<Id>,
 }
 
+// ---- EngineError ----
 impl From<crate::db::DbError> for EngineError {
     fn from(e: crate::db::DbError) -> Self {
         Self::Storage(e.to_string())
     }
 }
 
-/// Why a delivery attempt stopped.
 #[derive(Debug)]
 enum Stop {
-    /// The other device couldn't be reached or the connection failed: try again later.
     Later,
-    /// Nothing can be sent until the user decides about a changed identity key.
     Hold,
 }
 
+// ---- Stop ----
 impl From<TransportError> for Stop {
     fn from(_: TransportError) -> Self {
         Self::Later
@@ -256,7 +159,6 @@ impl From<EngineError> for Stop {
 struct State {
     db: Database,
     account: Account,
-    /// Where this device stands in its account, kept in step with the database.
     me: Me,
 }
 
@@ -269,37 +171,26 @@ struct Inner<T> {
     busy: Mutex<HashSet<OnionAddress>>,
     stop: watch::Sender<bool>,
     blobs: BlobStore,
-    /// Held while a file is being sealed and recorded, and while unreferenced files are being
-    /// cleared out, so the clear-out can't take a file that is about to be referenced.
     blob_gate: Mutex<()>,
-    /// The calls in progress.
     calls: calls::Calls,
-    /// The runtime the engine was started on, for work started from outside it: calls.
     runtime: std::sync::OnceLock<tokio::runtime::Handle>,
-    /// Told when what this device listens for on relays changes.
     relay_change: Notify,
-    /// Told when cover traffic is turned on or off.
     cover_change: Notify,
-    /// Set once a wipe from afar is honoured.
     wipe_requested: std::sync::atomic::AtomicBool,
 }
 
-/// A group, with who is in it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GroupDetails {
-    /// The group.
     pub group: Group,
-    /// Everyone in it but this device.
     pub members: Vec<Contact>,
-    /// True if this device may remove members.
     pub admin_is_me: bool,
 }
 
-/// The messaging engine of one device.
 pub struct Engine<T: Transport> {
     inner: Arc<Inner<T>>,
 }
 
+// ---- Engine ----
 impl<T: Transport> Clone for Engine<T> {
     fn clone(&self) -> Self {
         Self { inner: Arc::clone(&self.inner) }
@@ -307,14 +198,10 @@ impl<T: Transport> Clone for Engine<T> {
 }
 
 impl<T: Transport> Engine<T> {
-    /// An engine over an unlocked database, its account, a transport, and where attachments are
-    /// kept.
     pub fn new(db: Database, account: Account, transport: T, blobs: BlobStore) -> Self {
         let (events, _) = broadcast::channel(EVENT_BACKLOG);
         let (stop, _) = watch::channel(false);
         let address = account.address();
-        // A database that can't be read here can't be used by anything else either; the main
-        // standing is what every account starts with.
         let me = Me::load(&db, address).unwrap_or(Me {
             device: address,
             account: address,
@@ -341,7 +228,6 @@ impl<T: Transport> Engine<T> {
         }
     }
 
-    /// Starts serving incoming connections and working through the outbox, until [`Engine::shutdown`].
     pub fn start(&self) {
         let _ = self.inner.runtime.set(tokio::runtime::Handle::current());
         let receiver = self.clone();
@@ -354,47 +240,39 @@ impl<T: Transport> Engine<T> {
         tokio::spawn(async move { cover.cover_loop().await });
         let announcer = self.clone();
         tokio::spawn(async move {
-            // Once Tor has had a moment to connect.
             tokio::time::sleep(Duration::from_secs(10)).await;
             announcer.announce();
         });
         crate::diag::note("Started");
     }
 
-    /// Stops the background work. What is in the outbox stays there for next time.
     pub fn shutdown(&self) {
         self.inner.stop.send_replace(true);
         self.inner.wake.notify_waiters();
         self.inner.relay_change.notify_waiters();
     }
 
-    /// Changes when [`Engine::shutdown`] is called, for tasks that should stop with the engine.
     pub fn stopped(&self) -> watch::Receiver<bool> {
         self.inner.stop.subscribe()
     }
 
-    /// A stream of everything that changes.
     pub fn events(&self) -> broadcast::Receiver<Event> {
         self.inner.events.subscribe()
     }
 
-    /// This device's address.
     pub fn address(&self) -> OnionAddress {
         self.inner.address
     }
 
-    /// The account's address: this device's on a main device, the main device's on a linked one.
     pub fn account(&self) -> OnionAddress {
         self.with(|s| s.me.account)
     }
 
-    /// The code to give someone so they can add this device.
     pub fn contact_code(&self) -> ContactCode {
         self.with(|s| {
             if s.me.account == s.me.device {
                 return s.account.contact_code();
             }
-            // A linked device hands out the account's code: the main device's address and key.
             let identity =
                 s.db.setting(devices::SETTING_ACCOUNT_IDENTITY)
                     .ok()
@@ -405,14 +283,12 @@ impl<T: Transport> Engine<T> {
         })
     }
 
-    /// The name this device's user goes by, sent along with messages.
     pub fn name(&self) -> Result<String, EngineError> {
         self.with(|s| {
             Ok(s.db.setting(SETTING_NAME)?.map(|v| String::from_utf8_lossy(&v).into_owned()).unwrap_or_default())
         })
     }
 
-    /// Sets the name this device's user goes by.
     pub fn set_name(&self, name: &str) -> Result<(), EngineError> {
         let name = clean_name(name).ok_or(EngineError::Invalid("name"))?;
         self.with(|s| {
@@ -424,18 +300,14 @@ impl<T: Transport> Engine<T> {
         Ok(())
     }
 
-    /// Whether read receipts are sent. On unless turned off.
     pub fn read_receipts(&self) -> Result<bool, EngineError> {
         self.with(|s| Ok(s.db.setting(SETTING_READ_RECEIPTS)?.is_none_or(|v| v != [0])))
     }
 
-    /// Turns read receipts on or off.
     pub fn set_read_receipts(&self, on: bool) -> Result<(), EngineError> {
         self.with(|s| Ok(s.db.set_setting(SETTING_READ_RECEIPTS, &[u8::from(on)])?))
     }
 
-    /// Adds a contact from their code, pinning their identity key. Adding someone who is already
-    /// a request accepts them.
     pub fn add_contact(&self, code: &ContactCode, name: &str) -> Result<Id, EngineError> {
         let name = clean_name(name).ok_or(EngineError::Invalid("name"))?;
         let id = self.with(|s| {
@@ -458,7 +330,6 @@ impl<T: Transport> Engine<T> {
                 return Ok(existing.id);
             }
             let id = store::insert_contact(conn, &code.address, &name, Some(&pinned), true, now_millis())?;
-            // From here on, only this key is accepted at this address, in either direction.
             sessions.accept_identity(&code.address, &code.identity_key)?;
             Ok(id)
         })?;
@@ -466,8 +337,6 @@ impl<T: Transport> Engine<T> {
         Ok(id)
     }
 
-    /// Writes an encrypted backup of everything to `out` (see [`crate::backup`]). `scratch` is a
-    /// private folder on the same disk, for the database's copy while it is written.
     pub fn backup(
         &self,
         passphrase: &str,
@@ -481,25 +350,14 @@ impl<T: Transport> Engine<T> {
         })
     }
 
-    /// A setting of the app's own, kept in the encrypted database: unreadable while locked, and
-    /// so nothing to tell anyone who looks at the files.
     pub fn private_flag(&self, name: &str) -> bool {
-        self.with(|s| {
-            s.db.connection()
-                .query_row("SELECT value FROM settings WHERE key = ?1", [format!("app.{name}")], |r| {
-                    r.get::<_, Vec<u8>>(0)
-                })
-                .map(|v| v.first() == Some(&1))
-                .unwrap_or(false)
-        })
+        self.with(|s| presence::flag(s.db.connection(), &format!("app.{name}"), false))
     }
 
-    /// Changes a setting of the app's own (see [`Engine::private_flag`]).
     pub fn set_private_flag(&self, name: &str, on: bool) -> Result<(), EngineError> {
-        self.with(|s| put_setting(s.db.connection(), &format!("app.{name}"), &[u8::from(on)]))
+        Ok(self.with(|s| put_setting(s.db.connection(), &format!("app.{name}"), &[u8::from(on)]))?)
     }
 
-    /// Tells this account's other devices how a contact now stands.
     fn sync_contact(&self, contact: Id) {
         let sent = self.with(|s| {
             let conn = s.db.connection();
@@ -516,12 +374,10 @@ impl<T: Transport> Engine<T> {
         }
     }
 
-    /// Every contact, requests included.
     pub fn contacts(&self) -> Result<Vec<Contact>, EngineError> {
         self.with(|s| Ok(store::contacts(s.db.connection())?))
     }
 
-    /// Accepts a contact request.
     pub fn accept_contact(&self, contact: Id) -> Result<(), EngineError> {
         let targets = self.with(|s| {
             let conn = s.db.connection();
@@ -537,13 +393,10 @@ impl<T: Transport> Engine<T> {
         Ok(())
     }
 
-    /// Blocks or unblocks a contact. A blocked contact's messages are dropped without their
-    /// device being told.
     pub fn set_blocked(&self, contact: Id, blocked: bool) -> Result<(), EngineError> {
         self.with(|s| {
             let conn = s.db.connection();
             store::set_blocked(conn, contact, blocked)?;
-            // Blocking turns calls off; unblocking doesn't turn them back on.
             if blocked {
                 consent::turn_off(conn, contact, now_millis())?;
             }
@@ -557,7 +410,6 @@ impl<T: Transport> Engine<T> {
         Ok(())
     }
 
-    /// Changes what a contact is called.
     pub fn rename_contact(&self, contact: Id, name: &str) -> Result<(), EngineError> {
         let name = clean_name(name).ok_or(EngineError::Invalid("name"))?;
         self.with(|s| Ok::<_, EngineError>(store::rename_contact(s.db.connection(), contact, &name)?))?;
@@ -565,12 +417,10 @@ impl<T: Transport> Engine<T> {
         Ok(())
     }
 
-    /// Records that the user compared safety numbers with a contact, or takes that back.
     pub fn set_verified(&self, contact: Id, verified: bool) -> Result<(), EngineError> {
         self.with(|s| {
             let conn = s.db.connection();
             store::set_verified(conn, contact, verified)?;
-            // Calls need a verified contact.
             if !verified {
                 consent::turn_off(conn, contact, now_millis())?;
             }
@@ -584,7 +434,6 @@ impl<T: Transport> Engine<T> {
         Ok(())
     }
 
-    /// Removes a contact, their chat, and everything waiting to be sent to them.
     pub fn delete_contact(&self, contact: Id) -> Result<(), EngineError> {
         self.with(|s| {
             let tx = s.db.connection().unchecked_transaction()?;
@@ -606,17 +455,14 @@ impl<T: Transport> Engine<T> {
         Ok(())
     }
 
-    /// The chat with a contact.
     pub fn conversation_with(&self, contact: Id) -> Result<Id, EngineError> {
         self.with(|s| Ok(store::conversation_of(s.db.connection(), contact)?))
     }
 
-    /// The messages of a chat, oldest first.
     pub fn messages(&self, conversation: Id) -> Result<Vec<Message>, EngineError> {
         self.with(|s| Ok(store::messages(s.db.connection(), conversation)?))
     }
 
-    /// The safety number shared with a contact, once their key is known.
     pub fn safety_number(&self, contact: Id) -> Result<Option<String>, EngineError> {
         self.with(|s| {
             let found = store::contact(s.db.connection(), contact)?.ok_or(EngineError::NotFound)?;
@@ -624,8 +470,6 @@ impl<T: Transport> Engine<T> {
         })
     }
 
-    /// Accepts a contact's changed identity key, after an [`Event::IdentityChanged`]. They are no
-    /// longer marked verified, and what was waiting for them is sent.
     pub fn accept_new_identity(&self, contact: Id, identity_key: &IdentityKey) -> Result<(), EngineError> {
         self.with(|s| {
             let conn = s.db.connection();
@@ -643,7 +487,6 @@ impl<T: Transport> Engine<T> {
         Ok(())
     }
 
-    /// Writes a text message into a chat and queues it for delivery. Returns at once.
     pub fn send_text(&self, conversation: Id, body: &str) -> Result<Id, EngineError> {
         self.send_text_answering(conversation, body, None)
     }
@@ -694,7 +537,6 @@ impl<T: Transport> Engine<T> {
                 deliver_to(&tx, &s.me, target, Some(message), &payload, now)?;
             }
             if targets.is_empty() {
-                // A group nobody else is left in: there is no one to wait for.
                 store::set_message_state(&tx, message, MessageState::Sent)?;
             }
             to_own(&tx, &s.me, &transcript(&targets, group.as_ref(), payload), now)?;
@@ -706,17 +548,17 @@ impl<T: Transport> Engine<T> {
         Ok(id)
     }
 
-    /// Sends a file into a chat: everything `source` yields is encrypted into the attachment
-    /// store, and the message and the file are queued for delivery. Returns once the file is
-    /// encrypted, which for a large one takes a moment: call it off the UI thread.
     pub fn send_file(
         &self,
         conversation: Id,
         source: &mut dyn std::io::Read,
         file: NewFile<'_>,
     ) -> Result<Id, EngineError> {
-        let name = clean_file_name(file.name);
         let mime = clean_mime(file.mime);
+        let private =
+            file.kind != AttachmentKind::Voice && crate::scrub::wanted(file.kind == AttachmentKind::Image, &mime);
+        let name = clean_file_name(file.name);
+        let name = if private { crate::scrub::neutral_name(&name, &mime) } else { name };
         if file.caption.len() > MAX_TEXT_BYTES {
             return Err(EngineError::Invalid("caption too long"));
         }
@@ -736,10 +578,14 @@ impl<T: Transport> Engine<T> {
             })?),
             None => None,
         };
-        // From sealing to recording, the clear-out of unreferenced files is kept away.
-        let gate = lock(&self.inner.blob_gate);
         let mut source = source;
-        let sealed = self.inner.blobs.seal(&mut source, MAX_ATTACHMENT_BYTES)?;
+        let cleaned = if private { Some(without_metadata(&mut source)?) } else { None };
+        let gate = lock(&self.inner.blob_gate);
+        let sealed = match &cleaned {
+            Some(data) => self.inner.blobs.seal(&mut data.as_slice(), MAX_ATTACHMENT_BYTES)?,
+            None => self.inner.blobs.seal(&mut source, MAX_ATTACHMENT_BYTES)?,
+        };
+        drop(cleaned);
         let id = self.with(|s| {
             let now = now_millis();
             let tx = s.db.connection().unchecked_transaction()?;
@@ -815,15 +661,12 @@ impl<T: Transport> Engine<T> {
         });
         drop(gate);
         if id.is_err() {
-            // Nothing refers to the sealed file: it goes with the next clear-out.
             self.collect_garbage();
         }
         self.inner.wake.notify_one();
         id
     }
 
-    /// The file a message carries, decrypted into memory. For pictures and other things shown
-    /// in the chat; refused if the file is larger than `max` bytes.
     pub fn attachment_bytes(&self, message: Id, max: u64) -> Result<Vec<u8>, EngineError> {
         let file = self.present_attachment(message)?;
         if file.size > max {
@@ -834,7 +677,6 @@ impl<T: Transport> Engine<T> {
         Ok(out)
     }
 
-    /// The file a message carries, decrypted into `out`: saving it where the user chose.
     pub fn save_attachment(&self, message: Id, out: &mut dyn std::io::Write) -> Result<u64, EngineError> {
         let file = self.present_attachment(message)?;
         let mut out = out;
@@ -849,8 +691,6 @@ impl<T: Transport> Engine<T> {
         Ok(file)
     }
 
-    /// Deletes the files of messages that no longer exist. Skipped if a file is being sealed
-    /// right now; the next call catches up.
     fn collect_garbage(&self) {
         let Ok(_gate) = self.inner.blob_gate.try_lock() else { return };
         if let Ok(keep) = self.with(|s| store::referenced_digests(s.db.connection())) {
@@ -858,8 +698,6 @@ impl<T: Transport> Engine<T> {
         }
     }
 
-    /// Marks everything received in a chat as read: starts the clock on messages that disappear
-    /// and, unless receipts are off, tells the other device.
     pub fn mark_read(&self, conversation: Id) -> Result<(), EngineError> {
         let queued = self.with(|s| {
             let now = now_millis();
@@ -877,12 +715,7 @@ impl<T: Transport> Engine<T> {
                 store::set_message_state(&tx, *id, MessageState::Seen)?;
                 store::start_expiry(&tx, *id, now)?;
             }
-            let receipts = tx
-                .query_row("SELECT value FROM settings WHERE key = ?1", [SETTING_READ_RECEIPTS], |r| {
-                    r.get::<_, Vec<u8>>(0)
-                })
-                .map(|v| v != [0])
-                .unwrap_or(true);
+            let receipts = get_setting(&tx, SETTING_READ_RECEIPTS).ok().flatten().is_none_or(|v| v != [0]);
             let contact = store::contact_of(&tx, conversation)?.and_then(|id| store::contact(&tx, id).ok().flatten());
             let mut queued = false;
             let can_send = matches!(s.me.standing, Standing::Main | Standing::Linked);
@@ -894,7 +727,6 @@ impl<T: Transport> Engine<T> {
                     queued = true;
                 }
             }
-            // The account's other devices stop showing these as unread too.
             if !s.me.others().is_empty() {
                 for chunk in unread.chunks(MAX_READ_IDS) {
                     let ids = chunk.iter().map(|(_, wire)| wire.clone()).collect();
@@ -912,7 +744,6 @@ impl<T: Transport> Engine<T> {
         Ok(())
     }
 
-    /// Sets a chat's disappearing-message timer and tells the other device. 0 turns it off.
     pub fn set_timer(&self, conversation: Id, secs: u32) -> Result<(), EngineError> {
         if secs > MAX_EXPIRE_SECS {
             return Err(EngineError::Invalid("timer too long"));
@@ -940,7 +771,6 @@ impl<T: Transport> Engine<T> {
         Ok(())
     }
 
-    /// Makes a group with the given contacts and tells them. Returns its chat.
     pub fn create_group(&self, name: &str, members: &[Id]) -> Result<Id, EngineError> {
         let title = clean_name(name).ok_or(EngineError::Invalid("empty name"))?;
         let mut ids = members.to_vec();
@@ -980,7 +810,6 @@ impl<T: Transport> Engine<T> {
         Ok(conversation)
     }
 
-    /// A group and who is in it.
     pub fn group(&self, conversation: Id) -> Result<GroupDetails, EngineError> {
         self.with(|s| {
             let me = s.me.account;
@@ -992,7 +821,6 @@ impl<T: Transport> Engine<T> {
         })
     }
 
-    /// Renames a group, for everyone in it.
     pub fn rename_group(&self, conversation: Id, name: &str) -> Result<(), EngineError> {
         let title = clean_name(name).ok_or(EngineError::Invalid("empty name"))?;
         self.change_group(conversation, |tx, group, members, now| {
@@ -1004,7 +832,6 @@ impl<T: Transport> Engine<T> {
         })
     }
 
-    /// Adds contacts to a group. Anyone in a group may.
     pub fn add_group_members(&self, conversation: Id, contacts: &[Id]) -> Result<(), EngineError> {
         self.change_group(conversation, |tx, group, members, now| {
             let mut all = members.to_vec();
@@ -1031,7 +858,6 @@ impl<T: Transport> Engine<T> {
         })
     }
 
-    /// Removes someone from a group. Only its admin may.
     pub fn remove_group_member(&self, conversation: Id, contact: Id) -> Result<(), EngineError> {
         let me = self.account();
         self.change_group(conversation, |tx, group, members, now| {
@@ -1047,7 +873,6 @@ impl<T: Transport> Engine<T> {
         })
     }
 
-    /// Leaves a group: tells everyone in it, and stops taking its messages. The chat stays.
     pub fn leave_group(&self, conversation: Id) -> Result<(), EngineError> {
         self.with(|s| {
             let tx = s.db.connection().unchecked_transaction()?;
@@ -1061,7 +886,6 @@ impl<T: Transport> Engine<T> {
         Ok(())
     }
 
-    /// Leaves a group if this device is still in it, and deletes its chat.
     pub fn delete_group(&self, conversation: Id) -> Result<(), EngineError> {
         self.with(|s| {
             let tx = s.db.connection().unchecked_transaction()?;
@@ -1077,15 +901,12 @@ impl<T: Transport> Engine<T> {
         Ok(())
     }
 
-    /// Takes up a group someone new added this device to: its files are fetched from now on.
     pub fn accept_group(&self, conversation: Id) -> Result<(), EngineError> {
         self.with(|s| Ok::<_, EngineError>(store::set_group_accepted(s.db.connection(), conversation)?))?;
         self.emit(Event::GroupChanged { conversation });
         Ok(())
     }
 
-    /// Makes one change to a group: `change` gets the group and its members and returns the new
-    /// name, the new members and anyone just removed (who are told too), or `None` for no change.
     fn change_group(
         &self,
         conversation: Id,
@@ -1128,13 +949,10 @@ impl<T: Transport> Engine<T> {
         Ok(())
     }
 
-    /// Where this device stands in its account.
     pub fn standing(&self) -> Standing {
         self.with(|s| s.me.standing)
     }
 
-    /// On a device waiting to be linked: stops waiting, and makes this device an account of its
-    /// own, called `name`. It can't be linked to another account afterwards.
     pub fn stop_waiting(&self, name: &str) -> Result<(), EngineError> {
         let name = clean_name(name).ok_or(EngineError::Invalid("name"))?;
         self.with(|s| {
@@ -1153,7 +971,6 @@ impl<T: Transport> Engine<T> {
         Ok(())
     }
 
-    /// On a device waiting to be linked: the code to type into the main device.
     pub fn link_code(&self) -> Result<Option<LinkCode>, EngineError> {
         self.with(|s| {
             let Some(secret) = s.db.setting(devices::SETTING_LINK_SECRET)? else { return Ok(None) };
@@ -1163,7 +980,6 @@ impl<T: Transport> Engine<T> {
         })
     }
 
-    /// This account's devices: the main one first, then the linked ones.
     pub fn devices(&self) -> Vec<DeviceInfo> {
         self.with(|s| {
             let mut all = vec![DeviceInfo { address: s.me.account, main: true, this: s.me.account == s.me.device }];
@@ -1178,9 +994,6 @@ impl<T: Transport> Engine<T> {
         })
     }
 
-    /// On the main device: links the device showing `code`. It is sent what it needs to start
-    /// (the name, contacts and groups, not past messages), and joins the account once it has
-    /// answered, which needs it to be online.
     pub fn link_device(&self, code: &LinkCode) -> Result<(), EngineError> {
         self.with(|s| {
             if s.me.standing != Standing::Main {
@@ -1198,7 +1011,6 @@ impl<T: Transport> Engine<T> {
             {
                 return Err(EngineError::Invalid("that is a contact's code"));
             }
-            // Only the key on the code is accepted from the new device, as with a contact.
             Sessions::new(&s.db, &s.account).accept_identity(&code.address, &code.identity_key)?;
             let now = now_millis();
             let list = match &s.me.list {
@@ -1245,7 +1057,6 @@ impl<T: Transport> Engine<T> {
             };
             let tx = conn.unchecked_transaction()?;
             put_setting(&tx, devices::SETTING_PENDING, code.address.to_base32().as_bytes())?;
-            // An earlier attempt that never finished is replaced.
             tx.execute("DELETE FROM outbox WHERE recipient = ?1", [code.address.to_base32()])?;
             store::enqueue(
                 &tx,
@@ -1261,8 +1072,6 @@ impl<T: Transport> Engine<T> {
         Ok(())
     }
 
-    /// On the main device: unlinks a device. It, the account's other devices and its contacts
-    /// are told; nothing is sent to it any more.
     pub fn unlink_device(&self, device: &OnionAddress) -> Result<(), EngineError> {
         self.with(|s| {
             if s.me.standing != Standing::Main {
@@ -1287,7 +1096,6 @@ impl<T: Transport> Engine<T> {
         Ok(())
     }
 
-    /// Deletes every message whose time has come. Returns how many.
     pub fn purge_expired(&self) -> Result<usize, EngineError> {
         let gone = self.with(|s| Ok::<_, EngineError>(store::purge_expired(s.db.connection(), now_millis())?))?;
         if gone > 0 {
@@ -1297,35 +1105,28 @@ impl<T: Transport> Engine<T> {
         Ok(gone)
     }
 
-    /// The transport, for the app to ask how connecting is going.
     pub fn transport(&self) -> &T {
         &self.inner.transport
     }
 
-    /// Every chat, most recently active first.
     pub fn chats(&self) -> Result<Vec<store::Chat>, EngineError> {
         self.with(|s| Ok(store::chats(s.db.connection())?))
     }
 
-    /// One contact.
     pub fn contact(&self, contact: Id) -> Result<Contact, EngineError> {
         self.with(|s| store::contact(s.db.connection(), contact)?.ok_or(EngineError::NotFound))
     }
 
-    /// A chat's disappearing-message timer in seconds; 0 is off.
     pub fn timer(&self, conversation: Id) -> Result<u32, EngineError> {
         self.with(|s| Ok(store::disappear_secs(s.db.connection(), conversation)?))
     }
 
-    /// Deletes every message of a chat on this device. The other device keeps its copy.
     pub fn clear_chat(&self, conversation: Id) -> Result<(), EngineError> {
         self.with(|s| Ok::<_, EngineError>(store::clear_messages(s.db.connection(), conversation).map(|_| ())?))?;
         self.collect_garbage();
         Ok(())
     }
 
-    /// Tries everything in the outbox again now, whatever pause it was in. For when the network
-    /// has just come back.
     pub fn retry_now(&self) -> Result<(), EngineError> {
         self.with(|s| Ok::<_, EngineError>(store::make_all_due(s.db.connection(), now_millis())?))?;
         self.inner.wake.notify_one();
@@ -1333,14 +1134,10 @@ impl<T: Transport> Engine<T> {
         Ok(())
     }
 
-    /// Makes one pass over everything that is due and waits for it to finish. The background
-    /// work does this by itself; this is for callers that want to know when a pass is done.
     pub async fn flush(&self) {
         let due = self.with(|s| store::due_recipients(s.db.connection(), now_millis())).unwrap_or_default();
         futures_util::future::join_all(due.into_iter().map(|recipient| self.flush_recipient(recipient))).await;
     }
-
-    // ── Sending ──────────────────────────────────────────────────────────────────────────────
 
     async fn send_loop(&self) {
         let mut stop = self.inner.stop.subscribe();
@@ -1364,7 +1161,6 @@ impl<T: Transport> Engine<T> {
     }
 
     async fn flush_recipient(&self, recipient: OnionAddress) {
-        // One connection per recipient at a time, so their messages stay in order.
         if !lock(&self.inner.busy).insert(recipient) {
             return;
         }
@@ -1389,7 +1185,6 @@ impl<T: Transport> Engine<T> {
     async fn deliver_all(&self, recipient: OnionAddress) -> Result<(), Stop> {
         let mut stream =
             timeout(CONNECT_TIMEOUT, self.inner.transport.connect(recipient)).await.map_err(|_| Stop::Later)??;
-        // Reached directly: a good moment to give it a mailbox, if it is due one.
         let _ = self.with(|s| mailbox::offer(s.db.connection(), &s.me, &recipient, now_millis()));
         let mut resets = 0u8;
         loop {
@@ -1422,9 +1217,6 @@ impl<T: Transport> Engine<T> {
                     resets = 0;
                 }
                 AckStatus::Reset => {
-                    // Their session with us is gone, or ours with them is one they can't follow.
-                    // Start over with a fresh handshake, once. If even that is turned away, this
-                    // item can't be delivered, and it must not hold up what is behind it.
                     resets = resets.saturating_add(1);
                     if resets > 1 {
                         self.finish(&item, MessageState::Failed)?;
@@ -1433,8 +1225,6 @@ impl<T: Transport> Engine<T> {
                     self.with(|s| Sessions::new(&s.db, &s.account).forget(&recipient)).map_err(|_| Stop::Later)?;
                 }
                 AckStatus::Rejected => self.finish(&item, MessageState::Failed)?,
-                // They couldn't store it just now, or answered in a way this version doesn't
-                // know. Nothing is lost: it stays queued and is tried again later.
                 AckStatus::Unknown => return Err(Stop::Later),
             }
         }
@@ -1458,28 +1248,16 @@ impl<T: Transport> Engine<T> {
         }
     }
 
-    /// Encrypts an outbox item for `recipient`.
     fn seal(&self, recipient: &OnionAddress, item: &store::Outgoing) -> Result<proto::Deliver, Stop> {
-        self.with(|s| {
-            let sealed = Sessions::new(&s.db, &s.account).encrypt(recipient, &item.payload).map_err(|_| Stop::Later)?;
-            let handshake = sealed.kind == SealedKind::Handshake;
-            Ok(proto::Deliver {
-                sender: s.account.address().public_key_bytes().to_vec(),
-                handshake,
-                ciphertext: sealed.bytes,
-                certificate: if handshake { s.account.certificate().to_vec() } else { Vec::new() },
-            })
-        })
+        self.seal_now(recipient, &item.payload).ok_or(Stop::Later)
     }
 
-    /// Sends an attachment's ciphertext, from wherever the receiver says it has got to.
     async fn upload(&self, stream: &mut T::Stream, item: &store::Outgoing) -> Result<(), Stop> {
         let done = || self.with(|s| store::dequeue(s.db.connection(), item.id)).map_err(|_| Stop::Later);
         let parsed = item.payload.split_at_checked(blob::DIGEST_LEN).and_then(|(digest, size)| {
             Some((<[u8; blob::DIGEST_LEN]>::try_from(digest).ok()?, u64::from_be_bytes(size.try_into().ok()?)))
         });
         let Some((digest, size)) = parsed else { return done() };
-        // The message was deleted before its file went out: nothing to send any more.
         if !self.inner.blobs.has(&digest) {
             return done();
         }
@@ -1509,12 +1287,10 @@ impl<T: Transport> Engine<T> {
         }
         match receive(stream).await? {
             Some(frame::Kind::BlobDone(result)) if result.ok => done(),
-            // It didn't arrive whole. What they kept, if anything, they will say next time.
             _ => Err(Stop::Later),
         }
     }
 
-    /// Takes a delivered (or refused) item out of the outbox and moves its message on.
     fn finish(&self, item: &store::Outgoing, state: MessageState) -> Result<(), Stop> {
         let changed = self
             .with(|s| {
@@ -1522,8 +1298,6 @@ impl<T: Transport> Engine<T> {
                 store::dequeue(&tx, item.id)?;
                 let mut changed = None;
                 if let Some(message) = item.message {
-                    // Only a message still waiting moves; one already read stays read. In a group,
-                    // one member taking it is enough to call it sent, even if another refused it.
                     let moved = tx.execute(
                         "UPDATE messages SET state = ?2 WHERE id = ?1 AND (state IN (?3, ?6) OR (?2 = ?4 AND state = ?5))",
                         rusqlite::params![
@@ -1552,8 +1326,6 @@ impl<T: Transport> Engine<T> {
         Ok(())
     }
 
-    // ── Receiving ────────────────────────────────────────────────────────────────────────────
-
     async fn accept_loop(&self) {
         let mut stop = self.inner.stop.subscribe();
         loop {
@@ -1569,13 +1341,9 @@ impl<T: Transport> Engine<T> {
         }
     }
 
-    /// Serves one incoming connection until it closes, goes quiet, or says something that isn't
-    /// the protocol.
     async fn serve(&self, mut stream: T::Stream) {
         let mut stop = self.inner.stop.subscribe();
         loop {
-            // A connection must not outlive the engine: it would keep the database and Tor open
-            // after the app has locked.
             let bytes = tokio::select! {
                 read = timeout(IDLE_TIMEOUT, wire::read_frame(&mut stream)) => match read {
                     Ok(Ok(bytes)) => bytes,
@@ -1598,7 +1366,6 @@ impl<T: Transport> Engine<T> {
                     Ok(reply) => reply,
                     Err(_) => return,
                 },
-                // From here on, the connection is the call's.
                 Some(frame::Kind::CallOpen(offer)) => {
                     self.take_call(stream, offer).await;
                     return;
@@ -1611,9 +1378,6 @@ impl<T: Transport> Engine<T> {
         }
     }
 
-    /// Answers an offered ciphertext and, if it is wanted, receives it. Only a ciphertext that a
-    /// stored message from an accepted contact is waiting for is taken, and only up to the
-    /// size that message declared, so nobody can fill the disk.
     async fn receive_blob(&self, stream: &mut T::Stream, offer: &proto::BlobOffer) -> Result<frame::Kind, WireError> {
         let answer = |answer: proto::BlobAnswer, offset: u64| {
             frame::Kind::BlobWant(proto::BlobWant { answer: answer as i32, offset })
@@ -1667,7 +1431,6 @@ impl<T: Transport> Engine<T> {
                 || end > size
                 || self.inner.blobs.append_partial(&digest, offset, &chunk.data).is_err()
             {
-                // Not what was offered. Throw it away; the sender starts over another time.
                 self.inner.blobs.discard_partial(&digest);
                 return Err(WireError::Malformed);
             }
@@ -1693,7 +1456,6 @@ impl<T: Transport> Engine<T> {
         Ok(frame::Kind::BlobDone(proto::BlobDone { ok }))
     }
 
-    /// Decrypts and stores one delivery, and says what became of it.
     fn receive(&self, deliver: &proto::Deliver) -> AckStatus {
         let Ok(sender) = OnionAddress::from_public_key_bytes(&deliver.sender) else {
             return AckStatus::Rejected;
@@ -1707,22 +1469,11 @@ impl<T: Transport> Engine<T> {
         };
         let (status, events) = self.with(|s| {
             let own = s.me.is_own(&sender);
-            let contact = if own {
-                Ok(None)
-            } else {
-                // A contact writes from their main device or from one of their linked ones.
-                let conn = s.db.connection();
-                match store::contact_by_address(conn, &sender) {
-                    Ok(None) => store::contact_by_device(conn, &sender),
-                    found => found,
-                }
-            };
+            let contact = if own { Ok(None) } else { store::contact_for_sender(s.db.connection(), &sender) };
             let contact = match contact {
                 Ok(contact) => contact,
                 Err(_) => return (AckStatus::Unknown, Vec::new()),
             };
-            // A blocked sender is told "stored" like anyone else, and nothing is kept: they
-            // can't tell they are blocked. Their message isn't even decrypted.
             if contact.as_ref().is_some_and(|c| c.blocked) {
                 return (AckStatus::Stored, Vec::new());
             }
@@ -1732,7 +1483,6 @@ impl<T: Transport> Engine<T> {
                 Ok(plain) => {
                     let from = Sender { device: sender, account: contact.as_ref().map_or(sender, |c| c.address), own };
                     let outcome = match s.me.standing {
-                        // Waiting to be linked: nothing but the provisioning is taken.
                         Standing::Waiting => take_provision(s, &sender, &plain),
                         _ => match link_accept_in(&plain) {
                             Some(accept) => take_link_accept(s, &sender, &accept),
@@ -1748,7 +1498,6 @@ impl<T: Transport> Engine<T> {
                             }
                             (AckStatus::Stored, events)
                         }
-                        // Not stored, so not acknowledged: the sender will try again.
                         Err(_) => (AckStatus::Unknown, Vec::new()),
                     }
                 }
@@ -1757,9 +1506,6 @@ impl<T: Transport> Engine<T> {
                     let events = contact.map(|c| vec![Event::IdentityChanged { contact: c.id }]).unwrap_or_default();
                     (AckStatus::Rejected, events)
                 }
-                // No session this fits, or a handshake seen before (the sender is still opening
-                // with one we no longer have the session for): ask for a fresh start. The
-                // sender does that once per item, so this can't go round in circles.
                 Err(SessionError::NoSession | SessionError::Invalid) => (AckStatus::Reset, Vec::new()),
                 Err(SessionError::Storage(_)) => (AckStatus::Unknown, Vec::new()),
                 Err(_) => (AckStatus::Rejected, Vec::new()),
@@ -1769,7 +1515,6 @@ impl<T: Transport> Engine<T> {
             self.inner.wipe_requested.store(true, std::sync::atomic::Ordering::Relaxed);
         }
         if status == AckStatus::Stored {
-            // Taking something in can queue an answer: a device list, a link's consent.
             self.inner.wake.notify_one();
             self.offer_to(&sender);
         }
@@ -1779,31 +1524,22 @@ impl<T: Transport> Engine<T> {
         status
     }
 
-    // ── Plumbing ─────────────────────────────────────────────────────────────────────────────
-
     fn with<R>(&self, work: impl FnOnce(&mut State) -> R) -> R {
         work(&mut lock(&self.inner.state))
     }
 
     fn emit(&self, event: Event) {
-        // Nobody listening is not an error.
         let _ = self.inner.events.send(event);
     }
 }
 
-/// Who a delivery came from.
 #[derive(Debug, Clone, Copy)]
 struct Sender {
-    /// The device that sent it.
     device: OnionAddress,
-    /// The account it belongs to, as far as is known: the contact's address, or the device's
-    /// own for someone unknown.
     account: OnionAddress,
-    /// True if it is another device of this account.
     own: bool,
 }
 
-/// Stores what a decrypted delivery contains. All or nothing.
 fn apply(
     conn: &rusqlite::Connection,
     blobs: &BlobStore,
@@ -1813,7 +1549,6 @@ fn apply(
     plain: &[u8],
 ) -> Result<Vec<Event>, EngineError> {
     let Ok(content) = Content::decode(plain) else {
-        // Decrypted but unreadable: a newer version's content. Acknowledged and ignored.
         return Ok(Vec::new());
     };
     let now = now_millis();
@@ -1826,7 +1561,6 @@ fn apply(
         tx.commit()?;
         return Ok(events);
     }
-    // Only contacts may write: anyone else is dropped unread, and told it was stored.
     if !from.own && presence::allowlist_on(&tx) && !presence::may_write(&tx, contact.as_ref())? {
         crate::diag::note("Dropped something from someone who isn't a contact");
         tx.commit()?;
@@ -1916,7 +1650,6 @@ fn apply(
                     wire_id: &wire_id,
                     sender: Some(contact),
                     body: &text.body,
-                    // A sender's clock can't put a message in the future.
                     sent_at: i64::try_from(text.sent_at).unwrap_or(now).min(now),
                     received_at: Some(now),
                     state: MessageState::Received,
@@ -1970,12 +1703,10 @@ fn apply(
                         name: clean_file_name(&file.name),
                         mime: clean_mime(&file.mime),
                         size: file.size,
-                        // Computed here, not taken from the sender: the size we will accept.
                         cipher_size: blob::cipher_size(file.size),
                         key,
                         digest,
                         duration_ms: file.duration_ms,
-                        // The same file sent twice is already here.
                         state: if blobs.has(&digest) { AttachmentState::Here } else { AttachmentState::Transferring },
                     },
                 )?;
@@ -1989,7 +1720,6 @@ fn apply(
             if let Some(contact) = contact {
                 let conversation = store::conversation_of(&tx, contact.id)?;
                 for wire_id in read.ids.iter().take(MAX_READ_IDS) {
-                    // Only our own messages, in the chat with whoever sent the receipt.
                     let message: Option<Id> = tx
                         .query_row(
                             "SELECT id FROM messages
@@ -2031,8 +1761,6 @@ fn apply(
         }
         Some(content::Kind::GroupUpdate(update)) => {
             apply_group_update(&tx, &me.account, sender, contact, false, &update, now, &mut events)?;
-            // New people in a group with this account learn where else it is, so what they
-            // write reaches every device of it.
             for event in &events {
                 if let Event::GroupChanged { conversation } = event {
                     introduce_to_members(&tx, me, *conversation, now)?;
@@ -2045,7 +1773,6 @@ fn apply(
             }
         }
         Some(content::Kind::DeviceList(list)) => apply_device_list(&tx, from, contact, &list, now)?,
-        // Meant for an account's own devices, or for linking: not taken from anyone else.
         Some(
             content::Kind::Provision(_)
             | content::Kind::LinkAccept(_)
@@ -2053,9 +1780,7 @@ fn apply(
             | content::Kind::ReadSync(_)
             | content::Kind::ContactSync(_)
             | content::Kind::ProfileSync(_)
-            // A call offer only counts inside the call's own connection.
             | content::Kind::CallOffer(_)
-            // Taken before anything else, above.
             | content::Kind::NostrInbox(_)
             | content::Kind::CallPermission(_)
             | content::Kind::Wipe(_)
@@ -2072,23 +1797,6 @@ fn apply(
     Ok(events)
 }
 
-/// Writes a setting inside a transaction.
-fn put_setting(conn: &rusqlite::Connection, key: &str, value: &[u8]) -> Result<(), EngineError> {
-    conn.execute(
-        "INSERT INTO settings (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-        rusqlite::params![key, value],
-    )?;
-    Ok(())
-}
-
-/// Removes a setting inside a transaction.
-fn drop_setting(conn: &rusqlite::Connection, key: &str) -> Result<(), EngineError> {
-    conn.execute("DELETE FROM settings WHERE key = ?1", [key])?;
-    Ok(())
-}
-
-/// Takes in what another device of this account sends: copies of what it sent and read,
-/// changes to contacts, groups and the name, and the account's device list.
 fn apply_own(
     conn: &rusqlite::Connection,
     blobs: &BlobStore,
@@ -2146,7 +1854,6 @@ fn apply_own(
                     .query_row("SELECT 1 FROM settings WHERE key = ?1", [devices::SETTING_JOINED], |_| Ok(()))
                     .is_ok()
                 {
-                    // It was in the list, and now isn't: the main device has unlinked it.
                     put_setting(conn, devices::SETTING_UNLINKED, &[1])?;
                 }
             }
@@ -2157,7 +1864,6 @@ fn apply_own(
     Ok(())
 }
 
-/// Stores a copy of something this account sent from another of its devices, as sent.
 fn apply_transcript(
     conn: &rusqlite::Connection,
     blobs: &BlobStore,
@@ -2266,7 +1972,6 @@ fn apply_transcript(
     Ok(())
 }
 
-/// Takes in a contact as another device of this account has it.
 fn apply_contact_sync(conn: &rusqlite::Connection, sync: &proto::ContactSync, now: i64) -> Result<(), EngineError> {
     let Ok(address) = OnionAddress::from_public_key_bytes(&sync.address) else { return Ok(()) };
     let existing = store::contact_by_address(conn, &address)?;
@@ -2292,8 +1997,6 @@ fn apply_contact_sync(conn: &rusqlite::Connection, sync: &proto::ContactSync, no
     };
     store::set_blocked(conn, id, sync.blocked)?;
     store::set_verified(conn, id, sync.verified)?;
-    // Calls allowed on another device of this account: this one tells the contact too, with a
-    // ring key of its own.
     let calls = sync.calls && sync.verified && sync.accepted && !sync.blocked;
     if let Some(found) = store::contact(conn, id)?
         && found.calls != calls
@@ -2314,9 +2017,6 @@ fn apply_contact_sync(conn: &rusqlite::Connection, sync: &proto::ContactSync, no
     Ok(())
 }
 
-/// Takes in a contact's device list. It must be signed by their account, sent by one of the
-/// devices on it, and newer than the one this device has. Someone unknown sending one becomes a
-/// contact who isn't accepted, so that what their devices send next is known to be theirs.
 fn apply_device_list(
     conn: &rusqlite::Connection,
     from: &Sender,
@@ -2339,7 +2039,6 @@ fn apply_device_list(
     Ok(())
 }
 
-/// The consent a device being linked sends back, if this is one.
 fn link_accept_in(plain: &[u8]) -> Option<proto::LinkAccept> {
     match Content::decode(plain).ok()?.kind {
         Some(content::Kind::LinkAccept(accept)) => Some(accept),
@@ -2347,9 +2046,6 @@ fn link_accept_in(plain: &[u8]) -> Option<proto::LinkAccept> {
     }
 }
 
-/// On a device waiting to be linked: takes in its provisioning, if it carries the secret from
-/// this device's link code and comes from the main device of the account it names. The device
-/// then belongs to that account, and sends back its consent.
 fn take_provision(s: &mut State, sender: &OnionAddress, plain: &[u8]) -> Result<Vec<Event>, EngineError> {
     let Ok(Content { kind: Some(content::Kind::Provision(provision)) }) = Content::decode(plain) else {
         return Ok(Vec::new());
@@ -2360,7 +2056,6 @@ fn take_provision(s: &mut State, sender: &OnionAddress, plain: &[u8]) -> Result<
     }
     let Some(list) = provision.devices.as_ref().and_then(Verified::check) else { return Ok(Vec::new()) };
     let conn = s.db.connection();
-    // The main device's identity is the one its session proved, with its certificate.
     if list.account != *sender
         || store::known_identity(conn, sender)?.as_deref() != Some(provision.account_identity.as_slice())
     {
@@ -2390,7 +2085,6 @@ fn take_provision(s: &mut State, sender: &OnionAddress, plain: &[u8]) -> Result<
     Ok(vec![Event::DevicesChanged, Event::ContactsChanged])
 }
 
-/// Makes a group from a snapshot, as it stands, without lines about how it got there.
 fn restore_group(
     conn: &rusqlite::Connection,
     account: &OnionAddress,
@@ -2422,8 +2116,6 @@ fn restore_group(
     Ok(())
 }
 
-/// On the main device: takes in the consent of the device being linked, adds it to the
-/// account's list, and tells the account's devices and its contacts.
 fn take_link_accept(
     s: &mut State,
     sender: &OnionAddress,
@@ -2444,7 +2136,6 @@ fn take_link_accept(
         endorsement: accept.endorsement.clone(),
     });
     let list = devices::sign_list(s.account.onion_key(), s.me.revision().saturating_add(1), entries);
-    // A consent that doesn't check, or one device too many, makes a list that doesn't either.
     if Verified::check(&list).is_none() {
         return Ok(Vec::new());
     }
@@ -2458,9 +2149,6 @@ fn take_link_accept(
     Ok(vec![Event::DevicesChanged])
 }
 
-/// Sends the account's device list to its other devices, to `also`, and to every accepted
-/// contact and everyone in a group with this account. Others get it before the next thing
-/// written to them.
 fn announce_devices(conn: &rusqlite::Connection, me: &Me, also: &[OnionAddress], now: i64) -> Result<(), EngineError> {
     let Some(list) = &me.list else { return Ok(()) };
     let payload = Content::of(content::Kind::DeviceList(list.list.clone())).encode_to_vec();
@@ -2481,15 +2169,10 @@ fn announce_devices(conn: &rusqlite::Connection, me: &Me, also: &[OnionAddress],
     Ok(())
 }
 
-/// The name this device goes by.
 fn profile_name(conn: &rusqlite::Connection) -> String {
-    conn.query_row("SELECT value FROM settings WHERE key = ?1", [SETTING_NAME], |r| r.get::<_, Vec<u8>>(0))
-        .map(|v| String::from_utf8_lossy(&v).into_owned())
-        .unwrap_or_default()
+    get_setting(conn, SETTING_NAME).ok().flatten().map(|v| String::from_utf8_lossy(&v).into_owned()).unwrap_or_default()
 }
 
-/// Who something written in `conversation` goes to, and the group it is, if it is one. Blocked
-/// members of a group are left out.
 fn recipients(
     conn: &rusqlite::Connection,
     me: &Me,
@@ -2508,7 +2191,6 @@ fn recipients(
     Ok((vec![contact], None))
 }
 
-/// Writing in a chat is accepting it.
 fn take_up(conn: &rusqlite::Connection, targets: &[Contact], group: Option<&Group>) -> Result<(), EngineError> {
     match group {
         Some(group) => store::set_group_accepted(conn, group.conversation)?,
@@ -2521,7 +2203,6 @@ fn take_up(conn: &rusqlite::Connection, targets: &[Contact], group: Option<&Grou
     Ok(())
 }
 
-/// Stores a line about a change to a chat. Returns its message id.
 fn notice(
     conn: &rusqlite::Connection,
     conversation: Id,
@@ -2534,7 +2215,6 @@ fn notice(
     Ok(store::insert_notice(conn, conversation, &wire_id, sender, &Notice { kind, text }, now)?)
 }
 
-/// Sends a group's state to its members, and to `removed` so they learn they are out.
 fn publish_group(
     conn: &rusqlite::Connection,
     me: &Me,
@@ -2543,8 +2223,6 @@ fn publish_group(
     removed: &[Contact],
     now: i64,
 ) -> Result<(), EngineError> {
-    // Only this device's own name goes out. What the user calls the others is theirs alone;
-    // each member's own name reaches the rest with what that member writes.
     let mut list = vec![proto::Member { address: me.account.public_key_bytes().to_vec(), name: profile_name(conn) }];
     list.extend(
         members.iter().map(|c| proto::Member { address: c.address.public_key_bytes().to_vec(), name: String::new() }),
@@ -2560,12 +2238,10 @@ fn publish_group(
     for contact in members.iter().chain(removed).filter(|c| !c.blocked) {
         deliver_to(conn, me, contact, None, &payload, now)?;
     }
-    // The account's other devices take the same update as if from a member: they are one.
     to_own(conn, me, &payload, now)?;
     Ok(())
 }
 
-/// Leaves a group: says goodbye to everyone in it and marks it left. Nothing if already left.
 fn leave(conn: &rusqlite::Connection, me: &Me, group: &Group, now: i64) -> Result<(), EngineError> {
     if group.left {
         return Ok(());
@@ -2584,7 +2260,6 @@ fn leave(conn: &rusqlite::Connection, me: &Me, group: &Group, now: i64) -> Resul
     Ok(())
 }
 
-/// Refuses to send from a device that isn't (or is no longer) part of an account.
 fn sendable(me: &Me) -> Result<(), EngineError> {
     match me.standing {
         Standing::Main | Standing::Linked => Ok(()),
@@ -2593,9 +2268,6 @@ fn sendable(me: &Me) -> Result<(), EngineError> {
     }
 }
 
-/// Queues `payload` for every device of `contact`. Before the first thing after this account's
-/// devices changed, they get the new list, so they know where else to write and whose
-/// messages these are.
 fn deliver_to(
     conn: &rusqlite::Connection,
     me: &Me,
@@ -2620,7 +2292,6 @@ fn deliver_to(
     Ok(())
 }
 
-/// Sends this account's device list to the members of a group who haven't had it yet.
 fn introduce_to_members(conn: &rusqlite::Connection, me: &Me, conversation: Id, now: i64) -> Result<(), EngineError> {
     let Some(list) = me.list.as_ref().filter(|l| !l.devices.is_empty() && me.can_send()) else { return Ok(()) };
     let payload = Content::of(content::Kind::DeviceList(list.list.clone())).encode_to_vec();
@@ -2636,7 +2307,6 @@ fn introduce_to_members(conn: &rusqlite::Connection, me: &Me, conversation: Id, 
     Ok(())
 }
 
-/// Queues `payload` for this account's other devices, if it has any.
 fn to_own(conn: &rusqlite::Connection, me: &Me, payload: &[u8], now: i64) -> Result<(), EngineError> {
     for device in me.others() {
         store::enqueue(conn, None, &device, payload, now)?;
@@ -2644,7 +2314,6 @@ fn to_own(conn: &rusqlite::Connection, me: &Me, payload: &[u8], now: i64) -> Res
     Ok(())
 }
 
-/// A copy of what was just sent, for this account's other devices.
 fn transcript(targets: &[Contact], group: Option<&Group>, content: Vec<u8>) -> Vec<u8> {
     let peer = match (group, targets.first()) {
         (None, Some(contact)) => contact.address.public_key_bytes().to_vec(),
@@ -2653,7 +2322,6 @@ fn transcript(targets: &[Contact], group: Option<&Group>, content: Vec<u8>) -> V
     Content::of(content::Kind::Transcript(proto::Transcript { peer, content })).encode_to_vec()
 }
 
-/// A contact as this account's other devices should have it.
 fn contact_sync(conn: &rusqlite::Connection, contact: &Contact) -> Result<proto::ContactSync, EngineError> {
     let identity_key = match &contact.pinned_key {
         Some(key) => key.clone(),
@@ -2674,8 +2342,6 @@ fn contact_sync(conn: &rusqlite::Connection, contact: &Contact) -> Result<proto:
     })
 }
 
-/// Deletes a contact here. Someone still in a group stays, as nobody in particular, so who
-/// wrote what in the group stays right.
 fn forget_contact(conn: &rusqlite::Connection, contact: &Contact) -> Result<(), EngineError> {
     if store::known_from_groups(conn, contact.id)? {
         let chat = store::conversation_of(conn, contact.id)?;
@@ -2693,15 +2359,10 @@ fn forget_contact(conn: &rusqlite::Connection, contact: &Contact) -> Result<(), 
     Ok(())
 }
 
-/// Who may remove members once the admin has gone: the member with the lowest address. Every
-/// member works it out the same way, so they agree without asking each other.
 fn successor(candidates: impl Iterator<Item = OnionAddress>) -> Option<OnionAddress> {
     candidates.min_by(|a, b| a.public_key_bytes().cmp(b.public_key_bytes()))
 }
 
-/// The chat a received message belongs in and its sender's contact id, or `None` if it is to
-/// be dropped: a group message from someone not in the group, or for a group this device isn't
-/// in. A one-to-one message from someone new makes them a contact request.
 fn incoming_chat(
     conn: &rusqlite::Connection,
     sender: &OnionAddress,
@@ -2730,7 +2391,6 @@ fn incoming_chat(
     Ok(member_of(conn, &contact, group_id)?.map(|conversation| (conversation, contact.id)))
 }
 
-/// The chat of the group named `group_id`, if this device is in it and so is `contact`.
 fn member_of(conn: &rusqlite::Connection, contact: &Contact, group_id: &[u8]) -> Result<Option<Id>, EngineError> {
     let Some(group) = store::group_by_wire_id(conn, group_id)? else {
         return Ok(None);
@@ -2741,14 +2401,10 @@ fn member_of(conn: &rusqlite::Connection, contact: &Contact, group_id: &[u8]) ->
     Ok(Some(group.conversation))
 }
 
-/// What to call someone known only by address: the start of it.
 fn short_name(address: &OnionAddress) -> String {
     address.to_base32().chars().take(8).collect()
 }
 
-/// Takes in a group's new state from one of its members. A group this device doesn't know is
-/// made if the update includes this device; one it knows changes only if the sender is in it
-/// and the update is newer. Only the admin may remove people or hand the role on.
 #[allow(clippy::too_many_arguments)]
 fn apply_group_update(
     conn: &rusqlite::Connection,
@@ -2791,7 +2447,6 @@ fn apply_group_update(
             return Ok(());
         }
         if own {
-            // Made on another device of this account: as if made here.
             let conversation = store::insert_group(conn, &group_id, state, true, now)?;
             let ids = member_ids(conn, me, &listed, now)?;
             store::set_group_members(conn, conversation, &ids)?;
@@ -2824,8 +2479,6 @@ fn apply_group_update(
     if update.revision <= group.revision {
         return Ok(());
     }
-    // Who changed it: another device of this account, which may change what this one may, or
-    // a member, who must be in the group.
     let by = match (&contact, own) {
         (_, true) => None,
         (Some(contact), false) if store::is_group_member(conn, conversation, contact.id)? => Some(contact.id),
@@ -2887,7 +2540,6 @@ fn apply_group_update(
     Ok(())
 }
 
-/// The contact ids of everyone listed but this device, making contacts of people not met yet.
 fn member_ids(
     conn: &rusqlite::Connection,
     me: &OnionAddress,
@@ -2902,7 +2554,6 @@ fn member_ids(
     Ok(ids)
 }
 
-/// Takes in a member's goodbye.
 fn apply_group_leave(
     conn: &rusqlite::Connection,
     me: &OnionAddress,
@@ -2939,8 +2590,6 @@ async fn receive<S: tokio::io::AsyncRead + Unpin>(stream: &mut S) -> Result<Opti
 }
 
 fn lock<V>(mutex: &Mutex<V>) -> std::sync::MutexGuard<'_, V> {
-    // Every step under these locks is a database transaction or a set insert; a panic can't
-    // leave either half-done, so a poisoned lock is still safe to use.
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -2951,10 +2600,14 @@ fn now_millis() -> i64 {
         .unwrap_or(0)
 }
 
-/// A name as it may be stored: trimmed, single-line, not empty, not too long.
+fn reorders_text(c: char) -> bool {
+    matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
+}
+
 fn clean_name(name: &str) -> Option<String> {
     let cleaned: String = name
         .chars()
+        .filter(|c| !reorders_text(*c))
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect::<String>()
         .trim()
@@ -2964,17 +2617,28 @@ fn clean_name(name: &str) -> Option<String> {
     (!cleaned.is_empty()).then_some(cleaned)
 }
 
-/// A file name as it may be stored and shown: no path, no control characters, not too long.
 fn clean_file_name(name: &str) -> String {
     let last = name.rsplit(['/', '\\']).next().unwrap_or_default();
-    let cleaned: String = last.chars().filter(|c| !c.is_control()).take(MAX_FILE_NAME_CHARS).collect();
+    let cleaned: String =
+        last.chars().filter(|c| !c.is_control() && !reorders_text(*c)).take(MAX_FILE_NAME_CHARS).collect();
     let cleaned = cleaned.trim().trim_matches('.').to_owned();
     if cleaned.is_empty() { "file".to_owned() } else { cleaned }
 }
 
-/// A media type as it may be stored: `type/subtype` in plain characters, or the generic one.
-/// What a received file is to be shown as. A voice message that isn't audio, or claims an
-/// impossible length, is shown as a plain file rather than handed to a player.
+fn without_metadata(source: &mut dyn std::io::Read) -> Result<Vec<u8>, EngineError> {
+    use std::io::Read as _;
+    let mut data = Vec::new();
+    source
+        .take(MAX_ATTACHMENT_BYTES.saturating_add(1))
+        .read_to_end(&mut data)
+        .map_err(|e| EngineError::Storage(e.to_string()))?;
+    if data.len() as u64 > MAX_ATTACHMENT_BYTES {
+        return Err(EngineError::TooLarge);
+    }
+    crate::scrub::clean(&mut data);
+    Ok(data)
+}
+
 fn received_kind(file: &proto::File) -> AttachmentKind {
     match AttachmentKind::from_i64(i64::from(file.kind)) {
         AttachmentKind::Voice
@@ -2995,16 +2659,14 @@ fn clean_mime(mime: &str) -> String {
     if ok { mime.to_ascii_lowercase() } else { "application/octet-stream".to_owned() }
 }
 
-/// How long to wait after `attempts` failures: 5 s doubling to 15 min, give or take a fifth so
-/// that many devices coming back at once don't all knock at the same moment.
 fn backoff_millis(attempts: u32) -> i64 {
     let base =
         FIRST_RETRY_MILLIS.saturating_mul(1i64.checked_shl(attempts.min(20)).unwrap_or(i64::MAX)).min(MAX_RETRY_MILLIS);
-    let jitter = crate::random::array::<1>().map(|b| i64::from(b.first().copied().unwrap_or(128))).unwrap_or(128);
-    // 0.8 ..= 1.2 of the base.
+    let jitter = crate::random::array::<1>().map_or(128, |[b]| i64::from(b));
     base.saturating_mul(jitter.saturating_mul(400).saturating_div(255).saturating_add(800)).saturating_div(1000)
 }
 
+// ---- Tests ----
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::indexing_slicing, clippy::panic)]
 mod tests {
@@ -3013,7 +2675,6 @@ mod tests {
 
     type TestEngine = Engine<MemoryTransport>;
 
-    /// A fresh attachment store in the system's temporary directory.
     fn test_blobs() -> BlobStore {
         let name = format!("niix-test-{:x}", u64::from_be_bytes(crate::random::array().unwrap()));
         BlobStore::new(&std::env::temp_dir().join(name)).unwrap()
@@ -3029,7 +2690,6 @@ mod tests {
         engine
     }
 
-    /// Waits until `check` holds, flushing both ends as the background tasks would.
     async fn settle(engines: &[&TestEngine], mut check: impl FnMut() -> bool) {
         for _ in 0..400 {
             for engine in engines {
@@ -3053,7 +2713,6 @@ mod tests {
         contacts[0].clone()
     }
 
-    /// Alice adds Bob by code and says hello; returns (alice's chat, bob's chat).
     async fn introduce(alice: &TestEngine, bob: &TestEngine) -> (Id, Id) {
         let bob_id = alice.add_contact(&bob.contact_code(), "Bob").unwrap();
         let chat = alice.conversation_with(bob_id).unwrap();
@@ -3109,7 +2768,6 @@ mod tests {
         let waiting: Vec<_> = alice.messages(alice_chat).unwrap().into_iter().map(|m| m.state).collect();
         assert_eq!(waiting[1..], [MessageState::Queued; 3]);
         assert_eq!(texts(&bob, bob_chat), ["hello bob"]);
-        // The failed attempt put the outbox on pause: nothing is due right now.
         alice.flush().await;
         assert!(alice.with(|s| store::due_recipients(s.db.connection(), now_millis())).unwrap().is_empty());
 
@@ -3138,11 +2796,9 @@ mod tests {
         let network = MemoryNetwork::new();
         let (alice, bob) = (device(&network, "Alice"), device(&network, "Bob"));
         let (alice_chat, bob_chat) = introduce(&alice, &bob).await;
-        // Bob takes Alice up, which gives her a mailbox on his relays.
         bob.accept_contact(only_contact(&bob).id).unwrap();
         settle(&[&alice, &bob], || has_mailbox_for(&alice, bob.address())).await;
 
-        // Bob can't be reached, but can still reach out: to his relays.
         network.set_offline(&bob.address(), true);
         alice.send_text(alice_chat, "while you were away").unwrap();
         alice.flush().await;
@@ -3151,7 +2807,6 @@ mod tests {
         let sent = alice.messages(alice_chat).unwrap().last().unwrap().state;
         assert_eq!(sent, MessageState::Relayed);
 
-        // What the relay holds says nothing of who or what.
         let stored = network.relays().stored(crate::nostr::DEFAULT_RELAYS[0]);
         assert!(!stored.is_empty());
         for event in &stored {
@@ -3160,8 +2815,6 @@ mod tests {
             assert_ne!(event.pubkey, stored[0].pubkey.clone().replace('0', "1"));
         }
 
-        // When Bob is back, the direct copy is recognised as the same message, and his read
-        // receipt moves it on.
         network.set_offline(&bob.address(), false);
         alice.retry_now().unwrap();
         settle(&[&alice, &bob], || {
@@ -3182,7 +2835,6 @@ mod tests {
         bob.accept_contact(only_contact(&bob).id).unwrap();
         settle(&[&alice, &bob], || has_mailbox_for(&alice, bob.address())).await;
 
-        // Bob locks: his engine stops, and the locked service takes over his address.
         let state = bob.locked_state().unwrap();
         assert_eq!(*state.onion_seed, bob.with(|s| s.account.onion_key().to_bytes()));
         assert_eq!(state.mailboxes.len(), 1);
@@ -3202,13 +2854,11 @@ mod tests {
         service.start();
         let inbox = crate::locked::LockedInbox::new(dir.path(), &key);
 
-        // Directly: kept, and acknowledged.
         alice.send_text(alice_chat, "while locked").unwrap();
         settle(&[&alice], || alice.messages(alice_chat).unwrap().last().unwrap().state == MessageState::Sent).await;
         assert!(!inbox.is_empty());
         tokio::time::timeout(Duration::from_secs(5), arrived.notified()).await.unwrap();
 
-        // Through his relays, while his address can't be reached either.
         network.set_offline(&bob.address(), true);
         alice.send_text(alice_chat, "via the relays").unwrap();
         alice.flush().await;
@@ -3221,7 +2871,6 @@ mod tests {
         }
         service.shutdown();
 
-        // Unlocked: taken in as if just arrived, and the inbox is gone.
         let left = bob.take_locked(inbox.take());
         assert!(left.is_empty());
         assert!(inbox.is_empty());
@@ -3239,7 +2888,6 @@ mod tests {
         assert!(bob.offline_delivery());
         bob.set_offline_delivery(false).unwrap();
         settle(&[&alice, &bob], || !has_mailbox_for(&alice, bob.address())).await;
-        // Choosing relays tells everyone again.
         bob.set_offline_delivery(true).unwrap();
         let own = crate::nostr::RelayUrl::parse("wss://relay.example.org").unwrap();
         bob.set_relays(std::slice::from_ref(&own)).unwrap();
@@ -3321,7 +2969,6 @@ mod tests {
         let network = MemoryNetwork::new();
         let (alice, bob) = (device(&network, "Alice"), device(&network, "Bob"));
         let (alice_chat, bob_chat) = introduce(&alice, &bob).await;
-        // Bob's sessions vanish, as after restoring an old copy of his data.
         bob.with(|s| s.db.connection().execute("DELETE FROM signal_sessions", []).unwrap());
 
         alice.send_text(alice_chat, "still there?").unwrap();
@@ -3343,7 +2990,6 @@ mod tests {
         settle(&[&alice, &bob], || alice.messages(alice_chat).unwrap()[0].state == MessageState::Read).await;
         assert_eq!(bob.messages(bob_chat).unwrap()[0].state, MessageState::Seen);
 
-        // With receipts off, reading says nothing.
         bob.set_read_receipts(false).unwrap();
         alice.send_text(alice_chat, "second").unwrap();
         settle(&[&alice, &bob], || texts(&bob, bob_chat).len() == 2).await;
@@ -3351,7 +2997,6 @@ mod tests {
         settle(&[&alice, &bob], || true).await;
         assert_eq!(alice.messages(alice_chat).unwrap()[1].state, MessageState::Sent);
 
-        // A timer set by Alice reaches Bob, and messages sent under it expire on both sides.
         alice.set_timer(alice_chat, 1).unwrap();
         settle(&[&alice, &bob], || bob.with(|s| store::disappear_secs(s.db.connection(), bob_chat)).unwrap() == 1)
             .await;
@@ -3377,7 +3022,6 @@ mod tests {
         let bob_at_alice = only_contact(&alice);
         alice.set_verified(bob_at_alice.id, true).unwrap();
 
-        // Bob's address now answers with a different identity key.
         let seed = bob.with(|s| s.account.onion_key().to_bytes());
         bob.shutdown();
         let fresh = Account::generate().unwrap();
@@ -3390,7 +3034,6 @@ mod tests {
         let bob2 = Engine::new(db, account, network.join(bob.address()), test_blobs());
         bob2.start();
 
-        // Alice's session with the old Bob is dropped, as it would be once he says "reset".
         alice.with(|s| Sessions::new(&s.db, &s.account).forget(&bob.address()).unwrap());
         let mut events = alice.events();
         let held = alice.send_text(alice_chat, "is that you?").unwrap();
@@ -3418,13 +3061,38 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_photo_is_sent_without_what_it_says_about_where_it_was_taken() {
+        let network = MemoryNetwork::new();
+        let (alice, bob) = (device(&network, "Alice"), device(&network, "Bob"));
+        let (alice_chat, bob_chat) = introduce(&alice, &bob).await;
+        bob.accept_contact(only_contact(&bob).id).unwrap();
+
+        let mut taken = vec![0xFF, 0xD8, 0xFF, 0xE1, 0x00, 0x17];
+        taken.extend_from_slice(b"Exif\0\0GPS 52.52 13.40");
+        taken.extend_from_slice(&[0xFF, 0xDA, 0x00, 0x02, 0x11, 0x22, 0xFF, 0xD9]);
+        let clean = [0xFF, 0xD8, 0xFF, 0xDA, 0x00, 0x02, 0x11, 0x22, 0xFF, 0xD9];
+        let sent = alice.send_file(alice_chat, &mut taken.as_slice(), photo("IMG_20261207_153012.jpg", "")).unwrap();
+        assert_eq!(alice.attachment_bytes(sent, u64::MAX).unwrap(), clean);
+        settle(&[&alice, &bob], || {
+            bob.messages(bob_chat)
+                .unwrap()
+                .last()
+                .and_then(|m| m.attachment.clone())
+                .is_some_and(|a| a.state == AttachmentState::Here)
+        })
+        .await;
+        let received = bob.messages(bob_chat).unwrap().pop().unwrap();
+        assert_eq!(received.attachment.unwrap().name, "image.jpg");
+        assert_eq!(bob.attachment_bytes(received.id, u64::MAX).unwrap(), clean);
+    }
+
+    #[tokio::test]
     async fn a_file_arrives_whole_and_is_cleaned_up_with_its_message() {
         let network = MemoryNetwork::new();
         let (alice, bob) = (device(&network, "Alice"), device(&network, "Bob"));
         let (alice_chat, bob_chat) = introduce(&alice, &bob).await;
         bob.accept_contact(only_contact(&bob).id).unwrap();
 
-        // Large enough to need several frames and several encryption chunks.
         let original: Vec<u8> = (0..400_000u32).map(|i| (i % 253) as u8).collect();
         let sent = alice
             .send_file(alice_chat, &mut original.as_slice(), photo("/home/alice/Pictures/cat.jpg", "look"))
@@ -3441,7 +3109,10 @@ mod tests {
 
         let received = bob.messages(bob_chat).unwrap().pop().unwrap();
         let file = received.attachment.clone().unwrap();
-        assert_eq!((received.body.as_str(), file.name.as_str(), file.mime.as_str()), ("look", "cat.jpg", "image/jpeg"));
+        assert_eq!(
+            (received.body.as_str(), file.name.as_str(), file.mime.as_str()),
+            ("look", "image.jpg", "image/jpeg")
+        );
         assert_eq!((file.kind, file.size), (AttachmentKind::Image, original.len() as u64));
         assert_eq!(bob.attachment_bytes(received.id, u64::MAX).unwrap(), original);
         let mut saved = Vec::new();
@@ -3455,17 +3126,14 @@ mod tests {
         }
         assert!(saw_arrival);
 
-        // The sender keeps its copy, readable, and has nothing left to send.
         assert_eq!(alice.attachment_bytes(sent, u64::MAX).unwrap(), original);
         assert_eq!(alice.messages(alice_chat).unwrap().pop().unwrap().state, MessageState::Sent);
         assert!(alice.with(|s| store::next_due_at(s.db.connection())).unwrap().is_none());
         assert!(bob.chats().unwrap()[0].last_has_attachment);
 
-        // The same file again doesn't travel twice, and both messages share one file on disk.
         alice.send_file(alice_chat, &mut original.as_slice(), photo("cat.jpg", "")).unwrap();
         settle(&[&alice, &bob], || bob.messages(bob_chat).unwrap().len() == 3).await;
 
-        // Deleting the messages deletes the files.
         assert!(stored_files(&bob) >= 1 && stored_files(&alice) >= 1);
         bob.clear_chat(bob_chat).unwrap();
         alice.clear_chat(alice_chat).unwrap();
@@ -3537,7 +3205,6 @@ mod tests {
         let received = bob.messages(bob_chat).unwrap().pop().unwrap();
         assert!(matches!(bob.attachment_bytes(received.id, u64::MAX), Err(EngineError::NotHere)));
         assert_eq!(stored_files(&bob), 0);
-        // The sender isn't left retrying forever.
         settle(&[&alice, &bob], || alice.with(|s| store::next_due_at(s.db.connection())).unwrap().is_none()).await;
     }
 
@@ -3582,8 +3249,6 @@ mod tests {
         engine.contacts().unwrap().into_iter().find(|c| c.address == address).unwrap()
     }
 
-    /// Alice knows Bob and Carol; they don't know each other. Alice makes a group of the three.
-    /// Returns everyone's group chat, in that order.
     async fn three_in_a_group(alice: &TestEngine, bob: &TestEngine, carol: &TestEngine) -> [Id; 3] {
         let (_, bob_chat) = introduce(alice, bob).await;
         bob.send_text(bob_chat, "hi").unwrap();
@@ -3610,7 +3275,6 @@ mod tests {
         let details = bob.group(at_bob).unwrap();
         assert!(!details.admin_is_me);
         assert!(alice.group(at_alice).unwrap().admin_is_me);
-        // Bob met Carol through the group only: not a chat of his, not accepted.
         let carol_at_bob = contact_at(&bob, carol.address());
         assert!(!carol_at_bob.accepted);
         assert!(bob.chats().unwrap().iter().all(|c| c.contact.as_ref().is_none_or(|c| c.id != carol_at_bob.id)));
@@ -3630,7 +3294,6 @@ mod tests {
         assert_eq!(group_chat(&alice).unwrap().title, "Trip 2027");
         assert_eq!(group_chat(&bob).unwrap().last_notice.unwrap().kind, NoticeKind::Renamed);
 
-        // Only the admin may remove people; Bob trying changes nothing anywhere.
         let alice_at_bob = contact_at(&bob, alice.address());
         assert!(matches!(bob.remove_group_member(at_bob, alice_at_bob.id), Err(EngineError::Invalid(_))));
 
@@ -3648,7 +3311,6 @@ mod tests {
         bob.leave_group(at_bob).unwrap();
         settle(&[&alice, &bob], || group_chat(&alice).unwrap().members == 0).await;
         assert_eq!(notices(&alice, at_alice).last(), Some(&NoticeKind::Left));
-        // Alone in it, a message has no one to wait for.
         alice.send_text(at_alice, "anyone?").unwrap();
         assert_eq!(alice.messages(at_alice).unwrap().pop().unwrap().state, MessageState::Sent);
         bob.delete_group(at_bob).unwrap();
@@ -3663,7 +3325,6 @@ mod tests {
         let [_, at_bob, _] = three_in_a_group(&alice, &bob, &carol).await;
         let group_id = bob.group(at_bob).unwrap().group.group_id;
 
-        // Mallory knows Bob and the group's id, but isn't in it.
         let bob_id = mallory.add_contact(&bob.contact_code(), "Bob").unwrap();
         let chat = mallory.conversation_with(bob_id).unwrap();
         mallory.send_text(chat, "hey").unwrap();
@@ -3707,7 +3368,6 @@ mod tests {
         let details = bob.group(at_bob).unwrap();
         assert_eq!((details.group.title.as_str(), details.members.len()), ("Trip", 2));
         assert_eq!(details.group.admin, Some(alice.address()));
-        // Bob blocking Carol: she is skipped when he writes, and her group messages are dropped.
         bob.set_blocked(contact_at(&bob, carol.address()).id, true).unwrap();
         bob.send_text(at_bob, "only alice hears this").unwrap();
         let waiting = bob.with(|s| store::due_recipients(s.db.connection(), i64::MAX)).unwrap();
@@ -3729,7 +3389,6 @@ mod tests {
         assert_eq!(carol.group(at_carol).unwrap().group.admin, Some(next));
         assert!(bob.group(at_bob).unwrap().admin_is_me == (next == bob.address()));
 
-        // Someone Dave never accepted puts him in a group: it waits for him, files and all.
         let dave = device(&network, "Dave");
         let dave_id = alice.add_contact(&dave.contact_code(), "Dave").unwrap();
         alice.create_group("Party", &[dave_id]).unwrap();
@@ -3762,7 +3421,6 @@ mod tests {
         laptop.shutdown();
     }
 
-    /// Links `new` to `main`'s account, and waits until both know.
     async fn link(main: &TestEngine, new: &TestEngine, others: &[&TestEngine]) {
         let code = new.link_code().unwrap().unwrap();
         main.link_device(&LinkCode::parse(&code.to_string()).unwrap()).unwrap();
@@ -3797,8 +3455,6 @@ mod tests {
         assert!(matches!(laptop.send_text(1, "x"), Err(EngineError::Invalid(_))));
         link(&alice, &laptop, &[&bob]).await;
 
-        // The laptop starts with the name, the contacts and the groups, and hands out the
-        // account's code, not its own.
         assert_eq!(laptop.name().unwrap(), "Alice");
         assert_eq!(laptop.contact_code().to_string(), alice.contact_code().to_string());
         assert_eq!(laptop.account(), alice.address());
@@ -3808,7 +3464,6 @@ mod tests {
         let laptop_group = group_chat(&laptop).unwrap();
         assert_eq!((laptop_group.title.as_str(), laptop_group.members), ("Family", 1));
 
-        // Bob learns where else Alice is, and writes to both.
         settle(&[&alice, &laptop, &bob], || targets_of(&bob, alice.address()).contains(&laptop.address())).await;
         bob.send_text(bob_chat, "to both of you").unwrap();
         settle(&[&alice, &laptop, &bob], || {
@@ -3817,7 +3472,6 @@ mod tests {
         })
         .await;
 
-        // The laptop writes as Alice; Alice's phone keeps a copy as sent.
         laptop.send_text(laptop_chat, "from the laptop").unwrap();
         settle(&[&alice, &laptop, &bob], || {
             texts(&bob, bob_chat).last().map(String::as_str) == Some("from the laptop")
@@ -3828,7 +3482,6 @@ mod tests {
         assert!(copy.outgoing);
         assert_eq!(bob.contacts().unwrap().len(), 1, "still one contact for Alice at Bob's");
 
-        // Reading on one device is reading on all of them.
         assert!(laptop.chats().unwrap().iter().any(|c| c.conversation == laptop_chat && c.unread > 0));
         alice.mark_read(alice_chat).unwrap();
         settle(&[&alice, &laptop], || {
@@ -3836,7 +3489,6 @@ mod tests {
         })
         .await;
 
-        // Groups: Bob's message reaches both; the laptop's reaches Bob, and Alice keeps a copy.
         bob.send_text(bob_group, "group hello").unwrap();
         settle(&[&alice, &laptop, &bob], || {
             texts(&laptop, laptop_group.conversation).contains(&"group hello".to_owned())
@@ -3851,7 +3503,6 @@ mod tests {
         .await;
         assert_eq!(bob.messages(bob_group).unwrap().pop().unwrap().sender_name.as_deref(), Some("Alice"));
 
-        // Contacts, renames and the name follow from one device to the other.
         let carol = device(&network, "Carol");
         alice.add_contact(&carol.contact_code(), "Carol").unwrap();
         laptop.rename_contact(bob_at_laptop.id, "Bobby").unwrap();
@@ -3865,7 +3516,6 @@ mod tests {
         alice.rename_group(group, "Family 2").unwrap();
         settle(&[&alice, &laptop, &bob], || group_chat(&laptop).unwrap().title == "Family 2").await;
 
-        // Unlinked: told so, can't write, and nobody writes to it any more.
         alice.unlink_device(&laptop.address()).unwrap();
         settle(&[&alice, &laptop, &bob], || {
             laptop.standing() == Standing::Unlinked && !targets_of(&bob, alice.address()).contains(&laptop.address())
@@ -3882,7 +3532,6 @@ mod tests {
         let laptop = waiting_device(&network);
         let code = laptop.link_code().unwrap().unwrap();
 
-        // Mallory saw the laptop's address but not its screen.
         let mut guess = code.clone();
         guess.secret[0] ^= 1;
         mallory.link_device(&guess).unwrap();
@@ -3894,7 +3543,6 @@ mod tests {
         assert_eq!(laptop.standing(), Standing::Waiting);
         assert!(laptop.contacts().unwrap().is_empty());
 
-        // A linked device can't link others, and nobody links their own code or a contact's.
         assert!(matches!(
             alice.link_device(&LinkCode { address: alice.address(), ..code.clone() }),
             Err(EngineError::Invalid(_))
@@ -3914,7 +3562,6 @@ mod tests {
         notices(engine, conversation).into_iter().filter(|k| format!("{k:?}").starts_with("Call")).collect()
     }
 
-    /// Speaks into `from` and listens at `to` until a tone comes through.
     async fn hear(from: &TestEngine, from_call: CallId, to: &TestEngine, to_call: CallId) -> bool {
         let tone: Vec<i16> = (0..crate::call::FRAME_SAMPLES * 2)
             .map(|i| {
@@ -3935,7 +3582,6 @@ mod tests {
         false
     }
 
-    /// Both sides verify each other and allow calls, and hear about it.
     async fn allow_calls(a: &TestEngine, b: &TestEngine, others: &[&TestEngine]) {
         let (b_at_a, a_at_b) = (contact_at(a, b.address()), contact_at(b, a.address()));
         a.set_verified(b_at_a.id, true).unwrap();
@@ -4014,7 +3660,6 @@ mod tests {
         }
         assert_eq!(last, Some(CallState::Ended(CallEnd::Declined)));
 
-        // Busy: Bob is talking to Alice when Carol calls.
         let bob_at_carol = carol.add_contact(&bob.contact_code(), "Bob").unwrap();
         let carol_chat = carol.conversation_with(bob_at_carol).unwrap();
         carol.send_text(carol_chat, "hello bob").unwrap();
@@ -4040,7 +3685,6 @@ mod tests {
         bob.end_call(bob.calls()[0].id);
         settle(&[&alice, &bob], || alice.calls().is_empty() && bob.calls().is_empty()).await;
 
-        // Unreachable: Bob is offline.
         network.set_offline(&bob.address(), true);
         let mut events = alice.events();
         alice.start_call(alice_chat).unwrap();
@@ -4064,7 +3708,6 @@ mod tests {
         link(&bob, &laptop, &[&alice]).await;
         settle(&[&alice, &bob, &laptop], || targets_of(&alice, bob.address()).contains(&laptop.address())).await;
         allow_calls(&alice, &bob, &[&laptop]).await;
-        // The laptop learns the setting from the phone, and tells Alice with a ring key of its own.
         settle(&[&alice, &bob, &laptop], || {
             contact_at(&laptop, alice.address()).calls
                 && alice.with(|s| super::consent::ring_key_for(s.db.connection(), &laptop.address())).is_some()
@@ -4091,7 +3734,6 @@ mod tests {
         laptop.end_call(on_laptop.id);
         settle(&[&alice, &laptop], || alice.calls().is_empty() && laptop.calls().is_empty()).await;
 
-        // Someone Bob never accepted can't make him ring.
         let mallory = device(&network, "Mallory");
         let bob_at_mallory = mallory.add_contact(&bob.contact_code(), "Bob").unwrap();
         mallory.set_verified(bob_at_mallory, true).unwrap();
@@ -4116,7 +3758,6 @@ mod tests {
         alice.set_verified(bob_at_alice.id, true).unwrap();
         alice.set_calls_allowed(bob_at_alice.id, true).unwrap();
 
-        // Bob hasn't allowed calls with Alice: nothing rings, and Alice is told.
         let mut events = alice.events();
         alice.start_call(alice_chat).unwrap();
         settle(&[&alice, &bob], || alice.calls().is_empty()).await;
@@ -4134,7 +3775,6 @@ mod tests {
         settle(&[&alice, &bob], || ringing(&bob).is_some()).await;
         bob.answer_call(ringing(&bob).unwrap().id).unwrap();
         settle(&[&alice, &bob], || alice.call_info(call.id).map(|c| c.state) == Some(CallState::Connected)).await;
-        // Unverifying turns calls off, and ends the call.
         bob.set_verified(contact_at(&bob, alice.address()).id, false).unwrap();
         settle(&[&alice, &bob], || {
             alice.calls().is_empty() && bob.calls().is_empty() && !contact_at(&alice, bob.address()).they_allow_calls
@@ -4144,7 +3784,6 @@ mod tests {
         assert!(alice.with(|s| super::consent::ring_key_for(s.db.connection(), &bob.address())).is_none());
     }
 
-    /// A device whose database is a file, so it can be locked and opened again.
     fn device_on_disk(network: &MemoryNetwork, name: &str, dir: &std::path::Path) -> TestEngine {
         let db = Database::open(&dir.join("niix.db"), &[1; 32]).unwrap();
         let account = Account::generate().unwrap();
@@ -4156,7 +3795,6 @@ mod tests {
         engine
     }
 
-    /// Opens a device made by [`device_on_disk`] again, as unlocking does.
     fn reopen(network: &MemoryNetwork, dir: &std::path::Path) -> TestEngine {
         let db = Database::open(&dir.join("niix.db"), &[1; 32]).unwrap();
         let account = Account::load(&db).unwrap().unwrap();
@@ -4179,7 +3817,6 @@ mod tests {
         })
         .await;
 
-        // Bob locks.
         let state = bob.locked_state().unwrap();
         assert_eq!(state.ring_keys.len(), 1);
         bob.shutdown();
@@ -4195,19 +3832,16 @@ mod tests {
         tokio::time::timeout(Duration::from_secs(10), ringing_locked.wait_for(|r| *r)).await.unwrap().unwrap();
         settle(&[&alice], || alice.call_info(call.id).map(|c| c.state) == Some(CallState::Ringing)).await;
 
-        // Turned down while locked: the call ends as declined, and the ringing stops.
         signals.decline.notify_waiters();
         settle(&[&alice], || alice.calls().is_empty()).await;
         tokio::time::timeout(Duration::from_secs(10), ringing_locked.wait_for(|r| !*r)).await.unwrap().unwrap();
 
-        // Rung again, and answered by unlocking: the offer comes through and is answered.
         let call = alice.start_call(alice_chat).unwrap();
         tokio::time::timeout(Duration::from_secs(10), ringing_locked.wait_for(|r| *r)).await.unwrap().unwrap();
         service.shutdown();
         drop(service);
         let unlocked = reopen(&network, data.path());
         unlocked.answer_next_call(Duration::from_secs(30));
-        // The offer is tried again every few seconds.
         let mut connected = false;
         for _ in 0..300 {
             connected = alice.call_info(call.id).map(|c| c.state) == Some(CallState::Connected)
@@ -4234,7 +3868,6 @@ mod tests {
         settle(&[&alice, &bob], || contact_at(&bob, alice.address()).can_wipe).await;
         alice.set_may_wipe(bob_at_alice.id, false).unwrap();
         settle(&[&alice, &bob], || !contact_at(&bob, alice.address()).can_wipe).await;
-        // A wipe from someone not nominated (here: no longer) does nothing.
         let payload = Content::of(content::Kind::Wipe(proto::Wipe {})).encode_to_vec();
         bob.with(|s| store::enqueue(s.db.connection(), None, &alice.address(), &payload, now_millis())).unwrap();
         settle(&[&alice, &bob], || {
@@ -4254,7 +3887,6 @@ mod tests {
         }
         assert!(heard);
 
-        // Another device of the account.
         let laptop = waiting_device(&network);
         link(&bob, &laptop, &[&alice]).await;
         assert!(bob.wipe_own_devices(Duration::from_secs(5)).await);
@@ -4276,12 +3908,10 @@ mod tests {
         assert_eq!((quoted.body.as_str(), quoted.sender_name), ("hello bob", None), "Alice's own message, quoted");
         assert!(quoted.id.is_some());
 
-        // Search.
         assert_eq!(alice.search(alice_chat, "ALICE").unwrap(), vec![reply.id]);
         assert_eq!(alice.search(alice_chat, "%").unwrap(), Vec::<Id>::new());
         assert!(alice.search(alice_chat, "  ").unwrap().is_empty());
 
-        // Deleting for everyone, only by whoever wrote it.
         let sent = alice.messages(alice_chat).unwrap()[0].clone();
         assert!(matches!(alice.delete_for_everyone(reply.id), Err(EngineError::Invalid(_))));
         alice.delete_for_everyone(sent.id).unwrap();
@@ -4293,12 +3923,10 @@ mod tests {
         assert!(texts(&alice, alice_chat).is_empty());
         assert_eq!(texts(&bob, bob_chat), ["Hi Alice"], "deleted only here");
 
-        // Muting.
         alice.set_muted(alice_chat, true).unwrap();
         assert!(alice.is_muted(alice_chat));
         assert!(alice.chats().unwrap().iter().any(|c| c.conversation == alice_chat && c.muted));
 
-        // Pictures.
         assert!(matches!(alice.set_picture(Some(b"not an image")), Err(EngineError::Invalid(_))));
         let jpeg = [&[0xffu8, 0xd8, 0xff, 0xe0][..], &[7u8; 100][..]].concat();
         alice.set_picture(Some(&jpeg)).unwrap();
@@ -4323,7 +3951,6 @@ mod tests {
         assert!(!alice.group(at_alice).unwrap().admin_is_me);
         settle(&[&alice, &bob, &carol], || notices(&carol, at_carol).contains(&NoticeKind::AdminChanged)).await;
         assert!(notices(&bob, at_bob).contains(&NoticeKind::AdminChanged));
-        // Only the new admin can remove people now.
         let carol_at_alice = contact_at(&alice, carol.address());
         assert!(matches!(alice.remove_group_member(at_alice, carol_at_alice.id), Err(EngineError::Invalid(_))));
         bob.remove_group_member(at_bob, carol_at_bob.id).unwrap();
@@ -4337,7 +3964,6 @@ mod tests {
         let (alice_chat, bob_chat) = introduce(&alice, &bob).await;
         bob.accept_contact(only_contact(&bob).id).unwrap();
 
-        // Only contacts: a stranger's message is dropped, and their device thinks it arrived.
         bob.set_allowlist_only(true).unwrap();
         assert!(bob.allowlist_only());
         let bob_at_eve = stranger.add_contact(&bob.contact_code(), "Bob").unwrap();
@@ -4348,7 +3974,6 @@ mod tests {
         alice.send_text(alice_chat, "from a contact").unwrap();
         settle(&[&alice, &bob], || texts(&bob, bob_chat).len() == 2).await;
 
-        // Announcing: Alice's message waits for an offline Bob; his "online" sends it at once.
         network.set_offline(&bob.address(), true);
         alice.send_text(alice_chat, "while you were away").unwrap();
         alice.flush().await;
@@ -4358,7 +3983,6 @@ mod tests {
         assert!(bob.announce_online());
         settle(&[&alice, &bob], || texts(&bob, bob_chat).len() == 3).await;
 
-        // Cover traffic is thrown away on arrival, and never shows.
         bob.set_cover_traffic(true).unwrap();
         assert!(bob.cover_traffic());
         let padding = vec![9u8; 50];
@@ -4443,7 +4067,6 @@ mod tests {
             let pause = backoff_millis(attempts);
             assert!((4_000..=MAX_RETRY_MILLIS * 12 / 10).contains(&pause), "{attempts}: {pause}");
         }
-        // A delivery under a made-up or own address is refused outright.
         let forged =
             proto::Deliver { sender: vec![0; 5], handshake: false, ciphertext: vec![1; 40], certificate: vec![] };
         assert_eq!(bob.receive(&forged), AckStatus::Rejected);

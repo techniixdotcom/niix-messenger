@@ -44,9 +44,7 @@
     <string name="console_incorrect">รหัสผ่านไม่ถูกต้อง</string>
     <string name="step_setup_passcode">สร้างคีย์จากรหัสผ่าน (Argon2id, 64 MiB) และสร้างฐานข้อมูลที่เข้ารหัส</string>
     <string name="step_setup_device">สร้างฐานข้อมูลที่เข้ารหัส</string>
-    <string name="step_profile">บันทึกโปรไฟล์</string>
     <string name="step_duress">ตั้งรหัสฉุกเฉิน (Argon2id)</string>
-    <string name="step_keys">สร้างคีย์ตัวตนและพรีคีย์ Kyber-1024</string>
     <string name="step_ready">เสร็จแล้ว Tor กำลังเชื่อมต่อในเบื้องหลัง</string>
     <string name="step_unlock">สร้างคีย์ (Argon2id, 64 MiB) และเปิดฐานข้อมูล</string>
     <string name="step_open">เปิดฐานข้อมูลที่เข้ารหัส</string>
@@ -57,7 +55,6 @@
     <string name="hint_duress_optional">รหัสฉุกเฉิน (ไม่บังคับ)</string>
     <string name="duress_invalid">รหัสฉุกเฉินต้องมีอย่างน้อย 6 หลักและต่างจากรหัสผ่านของคุณ</string>
     <string name="no_messages">ยังไม่มีข้อความ</string>
-    <string name="message_deleted">ข้อความนี้ถูกลบแล้ว</string>
     <string name="attachment_label">[ไฟล์แนบ]</string>
     <string name="menu_my_code">รหัสของฉัน</string>
     <string name="menu_block">บล็อกผู้ติดต่อ</string>
@@ -109,7 +106,6 @@
     <string name="setting_remote_wipe_on">เปิดอยู่ ผู้ติดต่อที่เลือกไว้ %1$d คนลบข้อมูลเครื่องนี้ได้</string>
     <string name="remote_wipe_title">ลบข้อมูลจากระยะไกล</string>
     <string name="remote_wipe_explain">เมื่อเปิด ผู้ติดต่อที่คุณเลือกจะลบข้อมูลเครื่องนี้จากระยะไกลได้\n\nเฉพาะผู้ติดต่อที่คุณเลือกเท่านั้นที่มีสิทธิ์นี้ และจะได้รับแจ้งเมื่อถูกเลือก การเพิกถอนมีผลทันที\n\nไม่มีการตอบกลับใด ๆ ผู้ส่งจึงไม่รู้ว่าการลบเกิดขึ้นหรือไม่ หรือแม้แต่ว่าเครื่องนี้มีอยู่จริง</string>
-    <string name="remote_wipe_enable">เปิด</string>
     <string name="remote_wipe_disable">ปิด</string>
     <string name="toast_verify_no_identity">ยังยืนยันไม่ได้ แลกเปลี่ยนข้อความกับผู้ติดต่อนี้ก่อน</string>
     <string name="remote_wipe_about">ทำงานอย่างไร…</string>
@@ -118,7 +114,6 @@
     <string name="remote_wipe_send_body">%1$s จะถูกขอให้ลบทุกอย่างในเครื่องของเขา\n\nย้อนกลับไม่ได้ และคุณจะไม่ได้รับการยืนยัน: เครื่องที่ถูกลบดูเหมือนเครื่องที่ปิดอยู่ทุกประการ</string>
     <string name="remote_wipe_send_confirm">ส่งคำขอลบข้อมูล</string>
     <string name="remote_wipe_sent">ส่งคำขอแล้ว ไม่มีการยืนยันโดยเจตนา</string>
-    <string name="remote_wipe_no_identity">แลกเปลี่ยนข้อความกับผู้ติดต่อนี้ก่อน เพื่อให้สิทธิ์ผูกกับตัวตนของเขา</string>
     <string name="remote_wipe_nominate">เลือกผู้ติดต่อ…</string>
     <string name="remote_wipe_manage">ผู้ติดต่อที่เลือกไว้…</string>
     <string name="remote_wipe_none_nominated">ยังไม่ได้เลือกผู้ติดต่อ</string>
@@ -271,7 +266,6 @@
     <string name="group_add_members">เพิ่มสมาชิก</string>
     <string name="group_promote">เลื่อนเป็นผู้ดูแล</string>
     <string name="group_remove">นำออกจากกลุ่ม</string>
-    <string name="group_not_admin">เฉพาะผู้ดูแลกลุ่มเท่านั้นที่ทำได้</string>
     <string name="group_no_candidates">ไม่มีผู้ติดต่ออื่นให้เพิ่ม</string>
     <string name="group_leave">ออกจากกลุ่ม</string>
     <string name="group_leave_desc">ลบกลุ่มนี้และข้อความออกจากเครื่องนี้</string>
@@ -312,15 +306,6 @@
     <string name="enable_passcode_title">ตั้งรหัสผ่าน</string>
     <string name="error_unknown">ข้อผิดพลาดที่ไม่รู้จัก</string>
     <string name="update_no_changelog">(ไม่มีบันทึกประจำรุ่น)</string>
-    <string name="install_err_missing">ไม่พบการอัปเดตที่ดาวน์โหลด หรือไฟล์ว่างเปล่า</string>
-    <string name="install_err_start">เริ่มการติดตั้งไม่ได้: %1$s</string>
-    <string name="install_cancelled">ยกเลิกการติดตั้งแล้ว</string>
-    <string name="install_blocked">Android บล็อกการติดตั้ง%1$s โทรศัพท์บางรุ่นต้องอนุญาตให้แอปนี้ติดตั้งแอปที่ไม่รู้จักใน การตั้งค่า › แอป › สิทธิ์เข้าถึงพิเศษ</string>
-    <string name="install_conflict">การอัปเดตนี้ขัดแย้งกับเวอร์ชันที่ติดตั้งอยู่%1$s ปกติหมายความว่าลงนามด้วยคีย์ที่ต่างจากแอปในเครื่องนี้ และ Android จะไม่ยอมรับเป็นการอัปเดต ส่งออกข้อมูลสำรองจากการตั้งค่าก่อน แล้วถอนการติดตั้งและติดตั้งใหม่ หลังจากนั้นการอัปเดตจะทำงานได้</string>
-    <string name="install_incompatible">การอัปเดตนี้ใช้กับเครื่องนี้ไม่ได้%1$s</string>
-    <string name="install_invalid">Android ถือว่าไฟล์อัปเดตไม่ถูกต้อง%1$s มักเกิดเมื่อหมายเลขเวอร์ชันไม่สูงกว่าเวอร์ชันที่ติดตั้งอยู่</string>
-    <string name="install_storage">พื้นที่ว่างไม่พอสำหรับติดตั้งการอัปเดต%1$s</string>
-    <string name="install_failed">ติดตั้งไม่สำเร็จ (รหัส %1$d)%2$s</string>
     <string name="onboarding_link">เชื่อมกับบัญชีที่มีอยู่</string>
     <string name="link_title">เชื่อมอุปกรณ์นี้</string>
     <string name="link_waiting_network">กำลังเชื่อมต่อ Tor…</string>
@@ -341,7 +326,6 @@
     <string name="devices_linked">เชื่อมอุปกรณ์แล้ว</string>
     <string name="devices_not_link_code">นี่ไม่ใช่รหัสเชื่อม สแกนรหัสที่แสดงบนอุปกรณ์ใหม่</string>
     <string name="devices_too_many">บัญชีนี้อยู่บนอุปกรณ์ %1$d เครื่องแล้ว</string>
-    <string name="devices_unreachable">ติดต่ออุปกรณ์ใหม่ไม่ได้ เปิดรหัสค้างไว้บนหน้าจอแล้วลองอีกครั้ง</string>
     <string name="scan_link_prompt">สแกนรหัสบนอุปกรณ์ใหม่</string>
     <string name="devices_join">เชื่อมอุปกรณ์นี้กับบัญชีอื่น</string>
     <string-array name="decoy_names">
@@ -399,7 +383,6 @@
     <string name="stopped_notice_dismiss">ไม่ใช่ตอนนี้</string>
     <string name="setting_announce_online">แจ้งผู้ติดต่อเมื่อฉันกลับมาออนไลน์</string>
     <string name="setting_announce_online_desc">หลังเชื่อมต่อใหม่ ผู้ติดต่อจะได้รับข้อความเล็กมาก เพื่อให้โทรศัพท์ของพวกเขาส่งสิ่งที่รอคุณอยู่ทันที ปิดไว้เป็นค่าเริ่มต้น เพราะทำให้พวกเขารู้ว่าคุณออนไลน์เมื่อใด</string>
-    <string name="install_samsung_auto_blocker">ในโทรศัพท์ Samsung มักเป็นเพราะ Auto Blocker ซึ่งอนุญาตเฉพาะแอปจาก Galaxy Store และ Play Store ปิดได้ที่ การตั้งค่า › ความปลอดภัยและความเป็นส่วนตัว › Auto Blocker อัปเดต แล้วเปิดกลับได้ถ้าต้องการ</string>
     <string name="inactivity_wipe_after">หลังไม่ได้ใช้ %1$s</string>
     <plurals name="duration_days">
         <item quantity="other">%1$d วัน</item>
@@ -427,7 +410,6 @@
     <string name="attachment_kind_audio">เสียง</string>
     <string name="certificate_unknown">ไม่ทราบ</string>
 
-    <!-- Voice calls -->
     <string name="menu_voice_call">โทรด้วยเสียง</string>
     <string name="menu_calls_allow">อนุญาตการโทรด้วยเสียง</string>
     <string name="menu_calls_stop">เลิกอนุญาตการโทรด้วยเสียง</string>
@@ -437,11 +419,9 @@
     <string name="calls_allowed_toast">อนุญาตการโทรแล้ว จะโทรได้เมื่ออีกฝ่ายอนุญาตด้วย</string>
     <string name="calls_stopped_toast">หยุดการโทรแล้ว</string>
     <string name="calls_need_verification">โทรด้วยเสียงได้เฉพาะกับผู้ติดต่อที่คุณยืนยันหมายเลขความปลอดภัยแล้วเท่านั้น โปรดตรวจสอบกับเขาก่อน</string>
-    <string name="calls_waiting">%1$s ยังไม่ได้อนุญาตการโทรกับคุณ</string>
     <string name="calls_unavailable">ยังโทรในแชทนี้ไม่ได้</string>
     <string name="call_status_calling">กำลังโทร…</string>
     <string name="call_status_incoming">สายเรียกเข้า</string>
-    <string name="call_status_connecting">กำลังเชื่อมต่อ…</string>
     <string name="call_ended">วางสายแล้ว</string>
     <string name="call_declined">ถูกปฏิเสธ</string>
     <string name="call_busy">สายไม่ว่าง</string>
@@ -464,10 +444,8 @@
     <string name="call_safety_hint">อ่านให้กันและกันฟัง ถ้าตรงกัน แสดงว่าไม่มีใครอยู่ตรงกลาง</string>
     <string name="call_hidden_name">สาย NiiX</string>
     <string name="notif_calls_channel">การโทร</string>
-    <string name="notif_call_ongoing_channel">สายที่กำลังสนทนา</string>
     <string name="notif_incoming_call">สายเรียกเข้า</string>
     <string name="notif_missed_call">สายที่ไม่ได้รับ</string>
-    <string name="notif_call_in_progress">กำลังสนทนา</string>
     <string name="call_ring_title">ให้สายเรียกเข้าดังอย่างถูกต้อง</string>
     <string name="call_ring_full_screen">เพื่อให้สายเรียกเข้าอยู่บนหน้าจอจนกว่าคุณจะรับหรือปฏิเสธ NiiX ต้องได้รับสิทธิ์แสดงการแจ้งเตือนแบบเต็มหน้าจอ หากไม่มีสิทธิ์นี้ Android จะซ่อนสายเรียกเข้าหลังจากไม่กี่วินาที แม้ว่าจะยังดังอยู่ในแถบการแจ้งเตือน\n\nในหน้าจอถัดไป ให้เปิดการแจ้งเตือนแบบเต็มหน้าจอสำหรับ NiiX</string>
     <string name="call_ring_notifications_off">การแจ้งเตือนของ NiiX ปิดอยู่ สายเรียกเข้าจึงดังไม่ได้ เปิดการแจ้งเตือนเพื่อให้รับสายได้</string>

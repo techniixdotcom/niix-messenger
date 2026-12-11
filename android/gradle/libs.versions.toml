@@ -1,12 +1,7 @@
 [versions]
 agp = "8.13.2"
-# Kotlin follows what the Android Gradle Plugin supports: AGP 8.13.2 does not declare support for
-# Kotlin 2.3 or later.
 kotlin = "2.2.21"
 coroutines = "1.11.0"
-# core 1.18 and later need compileSdk 36.1, past what AGP 8.13.2 builds against; 1.17.0 is the
-# newest that builds with compileSdk 36. The same holds the other AndroidX libraries at the
-# releases that depend on core 1.17 at most.
 coreKtx = "1.17.0"
 appcompat = "1.7.1"
 activity = "1.10.1"

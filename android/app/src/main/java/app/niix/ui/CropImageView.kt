@@ -12,7 +12,6 @@ import android.view.View
 import app.niix.R
 
 class CropImageView(context: Context) : View(context) {
-
     private var bitmap: Bitmap? = null
     private val matrix = Matrix()
     private var minScale = 1f

@@ -1,17 +1,12 @@
-//! Small helpers shared by the windows.
-
 use std::path::PathBuf;
 
 use gtk::glib;
 use niix_app::i18n::{tr, trf, trn};
 
-/// Where NiiX keeps its data: `$NIIX_DATA_DIR` if set (for testing), otherwise the user data
-/// directory, which inside a Flatpak is the app's own.
 pub fn data_dir() -> PathBuf {
     std::env::var_os("NIIX_DATA_DIR").map_or_else(|| glib::user_data_dir().join("niix"), PathBuf::from)
 }
 
-/// A time of day for today's messages, a date for older ones, in the user's locale.
 pub fn friendly_time(millis: i64) -> String {
     if millis <= 0 {
         return String::new();
@@ -24,13 +19,11 @@ pub fn friendly_time(millis: i64) -> String {
     then.format(if same_day { "%H:%M" } else { "%e %b" }).map(|s| s.trim().to_owned()).unwrap_or_default()
 }
 
-/// A file size as people say it.
 pub fn human_size(bytes: u64) -> String {
     const UNITS: [&str; 3] = ["KB", "MB", "GB"];
     if bytes < 1000 {
         return trn("{count} byte", "{count} bytes", bytes, &[]);
     }
-    // Precision doesn't matter for a size shown to one decimal.
     #[allow(clippy::cast_precision_loss)]
     let mut value = bytes as f64 / 1000.0;
     let mut unit = 0usize;
@@ -42,7 +35,6 @@ pub fn human_size(bytes: u64) -> String {
     format!("{value:.1} {name}")
 }
 
-/// A round picture of someone: their profile picture, or their initials.
 pub fn avatar(size: i32, name: &str, picture: Option<&[u8]>) -> adw::Avatar {
     let avatar = adw::Avatar::new(size, Some(name), true);
     if let Some(texture) = picture.and_then(|p| gtk::gdk::Texture::from_bytes(&glib::Bytes::from(p)).ok()) {
@@ -51,7 +43,6 @@ pub fn avatar(size: i32, name: &str, picture: Option<&[u8]>) -> adw::Avatar {
     avatar
 }
 
-/// A time with seconds, for diagnostics: "14:03:22".
 pub fn clock_time(millis: i64) -> String {
     glib::DateTime::from_unix_local(millis.div_euclid(1000))
         .ok()
@@ -60,12 +51,9 @@ pub fn clock_time(millis: i64) -> String {
         .unwrap_or_default()
 }
 
-/// A line about a change to a group, as the chat shows it. `by` is who made the change, or
-/// `None` for this device.
 pub fn notice_text(notice: &niix_app::core::store::Notice, by: Option<&str>) -> String {
     use niix_app::core::store::NoticeKind;
     let text = notice.text.as_str();
-    // Sentences differ in many languages when "you" did it, so each has its own.
     match (notice.kind, by) {
         (NoticeKind::Created, None) => trf("You made the group “{group}”", &[("group", text)]),
         (NoticeKind::Created, Some(who)) => trf("{name} made the group “{group}”", &[("name", who), ("group", text)]),
@@ -99,11 +87,8 @@ pub fn notice_text(notice: &niix_app::core::store::Notice, by: Option<&str>) -> 
     }
 }
 
-/// The side of a profile picture, in pixels.
 const PICTURE_SIDE: i32 = 256;
 
-/// Reads a picture the right way up. `None` if it can't be read or is unreasonably large, so a
-/// huge image can't exhaust memory.
 pub fn load_picture(path: &std::path::Path) -> Option<gtk::gdk_pixbuf::Pixbuf> {
     use gtk::gdk_pixbuf::Pixbuf;
     let (_, width, height) = Pixbuf::file_info(path)?;
@@ -113,8 +98,6 @@ pub fn load_picture(path: &std::path::Path) -> Option<gtk::gdk_pixbuf::Pixbuf> {
     Pixbuf::from_file(path).ok()?.apply_embedded_orientation()
 }
 
-/// Cuts the square at `x`, `y` with sides of `side` pixels from `full`, scales it to 256
-/// pixels, and encodes it as a JPEG small enough to send.
 pub fn square_from(full: &gtk::gdk_pixbuf::Pixbuf, x: i32, y: i32, side: i32) -> Option<Vec<u8>> {
     use gtk::gdk_pixbuf::InterpType;
     if side <= 0 || x < 0 || y < 0 || x.checked_add(side)? > full.width() || y.checked_add(side)? > full.height() {
@@ -131,23 +114,19 @@ pub fn square_from(full: &gtk::gdk_pixbuf::Pixbuf, x: i32, y: i32, side: i32) ->
     None
 }
 
-/// A call's length from the seconds a notice keeps, as minutes and seconds.
 fn call_length(seconds: &str) -> Option<String> {
     let seconds: u64 = seconds.parse().ok()?;
     Some(crate::voice::clock(seconds.saturating_mul(1000)))
 }
 
-/// The private folder decrypted copies of attachments are put in while they're open.
 pub fn temp_dir() -> PathBuf {
     data_dir().join("open")
 }
 
-/// Deletes the decrypted copies left from earlier: on start, on lock and on quit.
 pub fn clear_temp() {
     let _ = std::fs::remove_dir_all(temp_dir());
 }
 
-/// A new, empty file only this user can read, named `prefix` + random + `.extension`.
 pub fn temp_file(prefix: &str, extension: &str) -> Option<PathBuf> {
     use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
     let dir = temp_dir();

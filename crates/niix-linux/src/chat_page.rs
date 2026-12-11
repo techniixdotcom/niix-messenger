@@ -1,7 +1,3 @@
-//! One conversation: its messages, and the composer for text, files and voice messages. Incoming
-//! messages stay hidden until clicked while "Hide messages until tapped" is on (the default), as
-//! on the phone, and a message's actions are on right-click or a long press.
-
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -19,27 +15,19 @@ use niix_app::messages::Describe;
 use crate::conversation_actions::{ConversationActions, State};
 use crate::res::{plural, s, sf};
 use crate::shell::Shell;
-use crate::ui::{MenuItem, hbox, margins, popover_menu, toast, vbox, wrapping_label};
+use crate::ui::{MenuItem, hbox, margins, popover_menu, toast, toast_failed, vbox, wrapping_label};
 use crate::voice::{Player, Recorder};
 
-/// A recording stops and is sent at this length.
 const MAX_RECORDING: Duration = Duration::from_millis(MAX_VOICE_MS as u64);
-/// Pictures shown in the chat are read into memory up to this size.
 const MAX_INLINE_IMAGE: u64 = 20 * 1024 * 1024;
-/// Voice messages are read into memory up to this size: fifteen minutes of Opus is far less.
 const MAX_VOICE_BYTES: u64 = 16 * 1024 * 1024;
 
-/// A file on its way out.
 pub enum Outgoing {
-    /// A file the user chose. It is left as it is.
     Path(PathBuf),
-    /// A recording made for sending. It is deleted once sent, or once sending fails.
     Captured(PathBuf),
-    /// Bytes already in memory, such as a photo just taken.
     Bytes(Vec<u8>),
 }
 
-/// A voice message being played, and the widgets that show it.
 struct Playback {
     message: Id,
     duration_ms: u32,
@@ -47,7 +35,6 @@ struct Playback {
     view: VoiceView,
 }
 
-/// What shows one voice message: a play button, how far it has played, and the time.
 #[derive(Clone)]
 struct VoiceView {
     button: gtk::Button,
@@ -55,6 +42,7 @@ struct VoiceView {
     time: gtk::Label,
 }
 
+// ---- VoiceView ----
 impl VoiceView {
     fn show(&self, playing: bool, position_ms: u64, duration_ms: u32) {
         self.button.set_icon_name(if playing {
@@ -64,7 +52,6 @@ impl VoiceView {
         });
         self.button.set_tooltip_text(Some(&if playing { tr("Pause") } else { tr("Play") }));
         let duration = u64::from(duration_ms.max(1));
-        // Precision doesn't matter for a progress bar; both are at most fifteen minutes.
         #[allow(clippy::cast_precision_loss)]
         let fraction = position_ms.min(duration) as f64 / duration as f64;
         self.bar.set_fraction(fraction);
@@ -74,11 +61,9 @@ impl VoiceView {
 }
 
 thread_local! {
-    /// Incoming messages clicked to reveal while hiding is on. Forgotten when NiiX locks.
     static REVEALED: RefCell<std::collections::HashSet<Id>> = RefCell::new(std::collections::HashSet::new());
 }
 
-/// Forgets which messages were revealed: hidden again next time.
 pub fn forget_revealed() {
     REVEALED.with(|r| r.borrow_mut().clear());
 }
@@ -90,9 +75,7 @@ fn is_revealed(message: Id) -> bool {
 type TitleListener = Box<dyn Fn(&str)>;
 type PageAction = Box<dyn Fn(&Rc<ChatPage>)>;
 
-/// One chat on screen.
 pub struct ChatPage {
-    /// The chat shown.
     pub conversation: Id,
     engine: NiixEngine,
     app: std::sync::Arc<niix_app::App>,
@@ -118,11 +101,8 @@ pub struct ChatPage {
     composer: RefCell<Option<gtk::Box>>,
     call_button: gtk::Button,
     search_bar: gtk::SearchBar,
-    /// While searching, the messages that match; `None` shows them all.
     found: RefCell<Option<Vec<Id>>>,
-    /// The voice message being played, kept across reloads of the list so it plays on.
     playing: RefCell<Option<Playback>>,
-    /// Pictures already decrypted for this chat, so reloading the list doesn't decrypt again.
     pictures: RefCell<HashMap<Id, gdk::Texture>>,
     temp_files: RefCell<Vec<PathBuf>>,
     rendered: RefCell<Option<String>>,
@@ -131,6 +111,7 @@ pub struct ChatPage {
     disposed: Cell<bool>,
 }
 
+// ---- ChatPage ----
 impl ChatPage {
     pub fn new(shell: &Rc<Shell>, engine: NiixEngine, conversation: Id, on_gone: impl Fn() + 'static) -> Rc<Self> {
         let view = adw::ToolbarView::new();
@@ -259,7 +240,6 @@ impl ChatPage {
         self.view.clone().upcast()
     }
 
-    /// Told the chat's title whenever it changes.
     pub fn set_on_title(&self, on_title: impl Fn(&str) + 'static) {
         *self.on_title.borrow_mut() = Some(Box::new(on_title));
     }
@@ -277,7 +257,6 @@ impl ChatPage {
             Some(ConversationActions::new(self.engine.clone(), self.conversation, &self.view, on_changed, on_gone));
     }
 
-    /// Stops what this page has going, before another replaces it.
     pub fn dispose(&self) {
         if self.disposed.replace(true) {
             return;
@@ -404,7 +383,6 @@ impl ChatPage {
         let action = |name: &str, run: fn(&Rc<ConversationActions>, &State)| {
             let a = gio::SimpleAction::new(name, None);
             let weak = Rc::downgrade(self);
-            // Each acts on the chat as it is when chosen, not as it was when the menu was built.
             a.connect_activate(move |_, _| {
                 let Some(page) = weak.upgrade() else { return };
                 if page.disposed.get() {
@@ -467,7 +445,6 @@ impl ChatPage {
         self.menu.append(Some(&s("action_delete")), Some("chat.delete"));
     }
 
-    /// Reads the chat again and shows it, if anything on screen changed.
     pub fn reload(self: &Rc<Self>) {
         if self.disposed.get() {
             return;
@@ -482,14 +459,12 @@ impl ChatPage {
             return;
         };
         self.blur.set(self.app.prefs().blur_previews);
-        // What arrives while the chat is open in front of the user has been seen.
         if state.chat.unread > 0 && self.window.is_active() && self.view.is_mapped() {
             let _ = self.engine.mark_read(self.conversation);
         }
         self.render(&state, &messages);
     }
 
-    /// Everything a row shows, so a change that alters nothing on screen doesn't rebuild the list.
     fn signature(&self, state: &State, messages: &[Message]) -> String {
         let contact = state.chat.contact.as_ref();
         let mut out = format!(
@@ -529,7 +504,6 @@ impl ChatPage {
         let group = state.group();
         self.window_title.set_title(&state.chat.title);
         self.window_title.set_subtitle(&status_line(state));
-        // Nothing can be written to someone blocked, or to a group this device has left.
         if let Some(composer) = self.composer.borrow().as_ref() {
             composer.set_visible(!state.blocked() && !state.chat.left);
         }
@@ -554,7 +528,6 @@ impl ChatPage {
             margins(&none, 24, 24);
             self.list.append(&none);
         }
-        // Pictures of messages that are gone don't stay in memory.
         self.pictures.borrow_mut().retain(|id, _| by_id.contains_key(id));
         if messages.is_empty() {
             let empty = wrapping_label(&s("no_messages"), &["dim-label"]);
@@ -618,7 +591,6 @@ impl ChatPage {
         self.request_bar.append(&block);
     }
 
-    /// A group someone new added this device to: join it, or leave and delete it.
     fn render_group_invite(self: &Rc<Self>) {
         let text = wrapping_label(&tr("Someone new added you to this group."), &[]);
         text.set_hexpand(true);
@@ -750,7 +722,6 @@ impl ChatPage {
             }
         ));
         bubble.add_controller(press);
-        // Touchscreens only: with a mouse, right-click opens the actions.
         let long_press = gtk::GestureLongPress::new();
         long_press.set_touch_only(true);
         let (weak, message) = (Rc::downgrade(self), m.clone());
@@ -824,7 +795,6 @@ impl ChatPage {
         column.upcast()
     }
 
-    /// The picture a message carries, decrypted once and kept while the chat is open.
     fn picture(&self, message: Id, file: &Attachment) -> Option<gdk::Texture> {
         if let Some(known) = self.pictures.borrow().get(&message) {
             return Some(known.clone());
@@ -832,10 +802,17 @@ impl ChatPage {
         if file.state != AttachmentState::Here || !crate::media::viewable(&file.mime) {
             return None;
         }
-        let bytes = self.engine.attachment_bytes(message, MAX_INLINE_IMAGE).ok()?;
-        let texture = gdk::Texture::from_bytes(&glib::Bytes::from_owned(bytes)).ok()?;
+        let texture = self.decode_picture(message)?;
         self.pictures.borrow_mut().insert(message, texture.clone());
         Some(texture)
+    }
+
+    fn decode_picture(&self, message: Id) -> Option<gdk::Texture> {
+        let bytes = self.engine.attachment_bytes(message, MAX_INLINE_IMAGE).ok()?;
+        if !niix_app::core::scrub::is_plain_picture(&bytes) {
+            return None;
+        }
+        gdk::Texture::from_bytes(&glib::Bytes::from_owned(bytes)).ok()
     }
 
     fn picture_widget(self: &Rc<Self>, message: Id, texture: &gdk::Texture) -> gtk::Widget {
@@ -846,7 +823,6 @@ impl ChatPage {
         picture.set_cursor_from_name(Some("pointer"));
         let (width, height) = (f64::from(texture.width()), f64::from(texture.height()));
         let scale = 1.0_f64.min(320.0 / width.max(1.0)).min(320.0 / height.max(1.0));
-        // The casts can't truncate: both results are at most 320.
         #[allow(clippy::cast_possible_truncation)]
         picture.set_size_request(((width * scale) as i32).max(48), ((height * scale) as i32).max(48));
         let click = gtk::GestureClick::new();
@@ -863,8 +839,6 @@ impl ChatPage {
         picture.upcast()
     }
 
-    /// A voice message: a play button, how far it has played, and its length. It is played from
-    /// memory.
     fn voice_widget(self: &Rc<Self>, m: &Message, file: &Attachment) -> gtk::Box {
         let column = vbox(2);
         column.set_size_request(240, -1);
@@ -883,7 +857,6 @@ impl ChatPage {
                 line.append(&view.bar);
                 line.append(&view.time);
                 column.append(&line);
-                // A list rebuilt while it plays: this row takes over showing it.
                 match self.playing.borrow_mut().as_mut().filter(|p| p.message == m.id) {
                     Some(current) => {
                         current.view = view.clone();
@@ -915,7 +888,6 @@ impl ChatPage {
         column
     }
 
-    /// Plays or pauses a voice message. Starting one stops any other.
     fn toggle_voice(self: &Rc<Self>, message: Id, duration_ms: u32, view: &VoiceView) {
         let mut playing = self.playing.borrow_mut();
         if let Some(current) = playing.as_mut().filter(|p| p.message == message) {
@@ -963,8 +935,6 @@ impl ChatPage {
         });
     }
 
-    /// A decrypted copy in NiiX's private cache, deleted when this chat closes and when NiiX
-    /// starts or quits.
     fn decrypt_to_temp(&self, message: Id, mime: &str) -> Option<PathBuf> {
         let path = crate::util::temp_file("open_", extension_for(mime))?;
         let saved = std::fs::File::create(&path)
@@ -979,15 +949,10 @@ impl ChatPage {
         Some(path)
     }
 
-    /// Pictures, videos and audio are shown inside NiiX, from memory; anything else is opened
-    /// in the app the desktop chooses, from a private copy deleted when the chat closes.
     fn open_attachment(&self, message: Id, mime: &str, name: &str) {
         if crate::media::viewable(mime) {
             let known = self.pictures.borrow().get(&message).cloned();
-            let texture = known.or_else(|| {
-                let bytes = self.engine.attachment_bytes(message, MAX_INLINE_IMAGE).ok()?;
-                gdk::Texture::from_bytes(&glib::Bytes::from_owned(bytes)).ok()
-            });
+            let texture = known.or_else(|| self.decode_picture(message));
             match texture {
                 Some(texture) => crate::media::view_picture(Some(&self.window), &texture),
                 None => toast(&s("attachment_download_failed")),
@@ -1035,7 +1000,6 @@ impl ChatPage {
                 let shown = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                 toast(&sf("attachment_saved", &[&shown]));
             } else {
-                // Half a file is no use to anyone.
                 let _ = std::fs::remove_file(&path);
                 toast(&s("attachment_save_failed"));
             }
@@ -1043,7 +1007,6 @@ impl ChatPage {
     }
 
     fn show_actions(self: &Rc<Self>, m: &Message, anchor: &gtk::Box, x: f64, y: f64, hidden: bool) {
-        // A row rebuilt since the press is no longer in the window, and a popover needs one.
         if self.disposed.get() || anchor.root().is_none() || !anchor.is_mapped() {
             return;
         }
@@ -1153,7 +1116,7 @@ impl ChatPage {
             None => self.engine.send_text(self.conversation, &text),
         };
         if let Err(problem) = sent {
-            toast(&sf("toast_failed", &[&problem.describe()]));
+            toast_failed(&problem.describe());
         }
         self.first_load.set(true);
         self.reload();
@@ -1180,7 +1143,6 @@ impl ChatPage {
         });
     }
 
-    /// Takes a photo or records a video with the camera, and sends it.
     fn open_camera(self: &Rc<Self>) {
         let weak = Rc::downgrade(self);
         let send: crate::camera::Send = Rc::new(move |source, name, mime| {
@@ -1191,10 +1153,7 @@ impl ChatPage {
         crate::camera::open(&self.view, send);
     }
 
-    /// Encrypts and queues a file, off the UI thread. Whatever is in the box goes as its caption.
     pub fn send_file(self: &Rc<Self>, source: Outgoing, name: String, mime: String) {
-        // Vector pictures are sent as files: showing one means running a renderer over a
-        // stranger's input.
         let picture = crate::media::viewable(&mime);
         let caption = self.current_text().trim().to_owned();
         self.input.buffer().set_text("");
@@ -1222,7 +1181,6 @@ impl ChatPage {
                     };
                     engine.send_file(conversation, &mut reader, file).map(|_| ()).map_err(|e| e.describe())
                 });
-                // A capture was only ever meant to be sent: its plain copy goes either way.
                 if let Outgoing::Captured(path) = &source {
                     let _ = std::fs::remove_file(path);
                 }
@@ -1232,8 +1190,8 @@ impl ChatPage {
             let Some(page) = weak.upgrade() else { return };
             match outcome {
                 Ok(Ok(())) => {}
-                Ok(Err(problem)) => toast(&sf("toast_failed", &[&problem])),
-                Err(_) => toast(&sf("toast_failed", &[&""])),
+                Ok(Err(problem)) => toast_failed(&problem),
+                Err(_) => toast_failed(&""),
             }
             page.first_load.set(true);
             page.reload();
@@ -1314,7 +1272,7 @@ impl ChatPage {
         };
         match self.engine.send_file(self.conversation, &mut audio.as_slice(), file) {
             Ok(_) => self.set_reply(None),
-            Err(problem) => toast(&sf("toast_failed", &[&problem.describe()])),
+            Err(problem) => toast_failed(&problem.describe()),
         }
         self.first_load.set(true);
         self.reload();
@@ -1331,7 +1289,6 @@ fn timer_subtitle(seconds: u32) -> String {
     }
 }
 
-/// Under the chat's name: blocked, verified or not, how many are in a group, and the timer.
 fn status_line(state: &State) -> String {
     let mut notes = Vec::new();
     if state.group() {
@@ -1410,7 +1367,6 @@ const EXTENSIONS: [(&str, &str); 16] = [
     ("application/zip", "zip"),
 ];
 
-/// The extension a file of type `mime` is saved with.
 pub fn extension_for(mime: &str) -> &'static str {
     let clean = mime.split(';').next().unwrap_or_default().trim().to_ascii_lowercase();
     EXTENSIONS.iter().find(|(m, _)| *m == clean).map_or("bin", |(_, e)| e)
@@ -1446,9 +1402,6 @@ const BY_EXTENSION: [(&str, &str); 27] = [
     ("svg", "image/svg+xml"),
 ];
 
-/// The type a file is sent as, which decides how the other side shows it: a photo as a photo,
-/// not as a nameless file. By extension first, since that's what the phone goes by too; then by
-/// what the desktop's own type database makes of the name and first bytes.
 pub fn mime_type_of(path: &std::path::Path) -> String {
     let extension = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
     if let Some((_, mime)) = BY_EXTENSION.iter().find(|(e, _)| *e == extension) {
@@ -1474,6 +1427,7 @@ fn valid_mime(mime: &str) -> bool {
     ok(kind, 41) && ok(sub, 81)
 }
 
+// ---- Tests ----
 #[cfg(test)]
 mod tests {
     use super::*;

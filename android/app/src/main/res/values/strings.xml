@@ -40,15 +40,12 @@
     <string name="onboarding_create">Create identity</string>
     <string name="onboarding_creating">Creating…</string>
     <string name="duress_needs_passcode">A duress passcode only works together with a passcode</string>
-    <!-- Lock screen and setup progress, shown terminal-style. -->
     <string name="console_ok">ok</string>
     <string name="console_failed">failed</string>
     <string name="console_incorrect">incorrect passcode</string>
     <string name="step_setup_passcode">deriving key from passcode (Argon2id, 64 MiB) and creating the encrypted database</string>
     <string name="step_setup_device">creating the encrypted database</string>
-    <string name="step_profile">saving profile</string>
     <string name="step_duress">setting up duress passcode (Argon2id)</string>
-    <string name="step_keys">generating identity keys and Kyber-1024 prekeys</string>
     <string name="step_ready">done; Tor connects in the background</string>
     <string name="step_unlock">deriving key (Argon2id, 64 MiB) and opening the database</string>
     <string name="step_open">opening the encrypted database</string>
@@ -59,7 +56,6 @@
     <string name="hint_duress_optional">Duress passcode (optional)</string>
     <string name="duress_invalid">Duress passcode must be 6+ digits and different from your passcode</string>
     <string name="no_messages">No messages yet</string>
-    <string name="message_deleted">This message was deleted</string>
     <string name="attachment_label">[Attachment]</string>
     <string name="menu_my_code">My code</string>
     <string name="menu_block">Block contact</string>
@@ -89,7 +85,6 @@
     <string name="timer_1week">1 week</string>
     <string name="toast_timer_set">Timer updated</string>
     <string name="notif_messages_channel">Messages</string>
-    <!-- Never the sender or the text, so nothing leaks onto the lock screen. -->
     <string name="notif_new_message_generic">New message</string>
     <string name="menu_rename">Rename contact</string>
     <string name="settings_section_privacy">Privacy</string>
@@ -112,7 +107,6 @@
     <string name="setting_remote_wipe_on">On. %1$d nominated contact(s) can erase this device.</string>
     <string name="remote_wipe_title">Remote wipe</string>
     <string name="remote_wipe_explain">When on, a contact you nominate can erase this device remotely.\n\nOnly contacts you nominate can do this, and they are told when you nominate them. Revoking takes effect immediately.\n\nNothing is ever sent back, so the sender can\'t tell whether it worked, or even whether this device exists.</string>
-    <string name="remote_wipe_enable">Turn on</string>
     <string name="remote_wipe_disable">Turn off</string>
     <string name="toast_verify_no_identity">Can\'t verify yet. Exchange a message with this contact first.</string>
     <string name="remote_wipe_about">How this works…</string>
@@ -121,7 +115,6 @@
     <string name="remote_wipe_send_body">This will ask %1$s to erase everything on their device.\n\nIt cannot be undone, and you won\'t get any confirmation either way: a wiped device looks exactly like one that\'s switched off.</string>
     <string name="remote_wipe_send_confirm">Send wipe request</string>
     <string name="remote_wipe_sent">Request sent. There is no confirmation by design.</string>
-    <string name="remote_wipe_no_identity">Exchange a message with this contact first, so the permission can be tied to their identity.</string>
     <string name="remote_wipe_nominate">Nominate a contact…</string>
     <string name="remote_wipe_manage">Nominated contacts…</string>
     <string name="remote_wipe_none_nominated">No contacts nominated yet</string>
@@ -277,7 +270,6 @@
     <string name="group_add_members">Add members</string>
     <string name="group_promote">Promote to admin</string>
     <string name="group_remove">Remove from group</string>
-    <string name="group_not_admin">Only group admins can do that</string>
     <string name="group_no_candidates">No more contacts to add</string>
     <string name="group_leave">Leave group</string>
     <string name="group_leave_desc">Remove this group and its messages from this device</string>
@@ -319,17 +311,6 @@
     <string name="enable_passcode_title">Set a passcode</string>
     <string name="error_unknown">Unknown error</string>
     <string name="update_no_changelog">(no changelog provided)</string>
-    <string name="install_err_missing">The downloaded update is missing or empty.</string>
-    <string name="install_err_start">Couldn\'t start the installation: %1$s</string>
-    <string name="install_cancelled">Installation was cancelled.</string>
-    <string name="install_blocked">Android blocked the installation%1$s. On some phones you need to allow this app to install unknown apps, in Settings › Apps › Special access.</string>
-    <string name="install_conflict">This update conflicts with the installed version%1$s. That usually means it was signed with a different key than the app on this device, which Android never accepts as an update. Export a backup from Settings first, then uninstall and install fresh; after that, updates will work.</string>
-    <string name="install_incompatible">This update isn\'t compatible with this device%1$s.</string>
-    <string name="install_invalid">Android rejected the update file as invalid%1$s. If the version number isn\'t higher than the installed one, that\'s the usual cause.</string>
-    <string name="install_storage">Not enough free storage to install the update%1$s.</string>
-    <string name="install_failed">Installation failed (code %1$d)%2$s.</string>
-    <!-- What the duress decoy is filled with: first names and everyday messages. Written to sound
-         natural in each language rather than translated word for word. -->
         <string name="onboarding_link">Link to an existing account</string>
     <string name="link_title">Link this device</string>
     <string name="link_waiting_network">Connecting to Tor…</string>
@@ -350,7 +331,6 @@
     <string name="devices_linked">Device linked</string>
     <string name="devices_not_link_code">That isn\'t a link code. Scan the code shown on the new device.</string>
     <string name="devices_too_many">This account is already on %1$d devices</string>
-    <string name="devices_unreachable">Couldn\'t reach the new device. Keep its code on screen and try again.</string>
     <string name="scan_link_prompt">Scan the code on the new device</string>
     <string name="devices_join">Link this device to another account</string>
 
@@ -410,7 +390,6 @@
     <string name="stopped_notice_dismiss">Not now</string>
     <string name="setting_announce_online">Tell contacts when I\'m back online</string>
     <string name="setting_announce_online_desc">After you reconnect, your contacts get a tiny message so their phones send what was waiting for you straight away. Off by default: it lets them know when you come online.</string>
-    <string name="install_samsung_auto_blocker">On Samsung phones this is usually Auto Blocker, which only allows apps from the Galaxy Store and Play Store. Turn it off in Settings › Security and privacy › Auto Blocker, update, then turn it back on if you like.</string>
     <string name="inactivity_wipe_after">After %1$s without use</string>
     <plurals name="duration_days">
         <item quantity="one">%1$d day</item>
@@ -441,7 +420,6 @@
     <string name="attachment_kind_audio">audio</string>
     <string name="certificate_unknown">unknown</string>
 
-    <!-- Voice calls -->
     <string name="menu_voice_call">Voice call</string>
     <string name="menu_calls_allow">Allow voice calls</string>
     <string name="menu_calls_stop">Stop allowing voice calls</string>
@@ -451,11 +429,9 @@
     <string name="calls_allowed_toast">Calls allowed. They can be made once the other person allows them too.</string>
     <string name="calls_stopped_toast">Calls stopped</string>
     <string name="calls_need_verification">Voice calls are only possible with contacts whose safety number you\'ve verified. Check it with them first.</string>
-    <string name="calls_waiting">%1$s hasn\'t allowed calls with you yet</string>
     <string name="calls_unavailable">Calls aren\'t possible in this chat yet</string>
     <string name="call_status_calling">Calling…</string>
     <string name="call_status_incoming">Incoming call</string>
-    <string name="call_status_connecting">Connecting…</string>
     <string name="call_ended">Call ended</string>
     <string name="call_declined">Declined</string>
     <string name="call_busy">Busy</string>
@@ -478,10 +454,8 @@
     <string name="call_safety_hint">Read it to each other. If it matches, nobody is in between.</string>
     <string name="call_hidden_name">NiiX call</string>
     <string name="notif_calls_channel">Calls</string>
-    <string name="notif_call_ongoing_channel">Ongoing call</string>
     <string name="notif_incoming_call">Incoming call</string>
     <string name="notif_missed_call">Missed call</string>
-    <string name="notif_call_in_progress">Call in progress</string>
     <string name="call_ring_title">Let calls ring properly</string>
     <string name="call_ring_full_screen">For a call to stay on screen until you answer or decline it, NiiX needs permission to show full-screen notifications. Without it, Android hides an incoming call after a few seconds, though it keeps ringing in the notification shade.\n\nIn the next screen, turn on full-screen notifications for NiiX.</string>
     <string name="call_ring_notifications_off">Notifications are off for NiiX, so incoming calls can\'t ring. Turn them on to be able to answer calls.</string>

@@ -12,7 +12,6 @@ import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.TextView
-import android.widget.Toast
 import androidx.lifecycle.lifecycleScope
 import app.niix.R
 import com.google.android.material.appbar.MaterialToolbar
@@ -24,12 +23,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/**
- * Everything new from the + button on the main screen: a contact by code, a contact by QR code, or
- * a group. One screen with tabs, so starting something always looks the same.
- */
 class NewMessageActivity : SecureActivity() {
-
     private lateinit var contactNameField: EditText
     private lateinit var shareCodeField: EditText
     private lateinit var groupNameField: EditText
@@ -49,10 +43,11 @@ class NewMessageActivity : SecureActivity() {
             shareCodeField.setText(code)
             shareCodeField.setSelection(shareCodeField.text.length)
             selectTab(TAB_CODE)
-            Toast.makeText(this, getString(R.string.scan_captured), Toast.LENGTH_SHORT).show()
+            toast(R.string.scan_captured)
         }
     }
 
+    // ---- Lifecycle ----
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_new_message)
@@ -111,8 +106,6 @@ class NewMessageActivity : SecureActivity() {
         findViewById<MaterialButton>(R.id.my_code_button).setOnClickListener {
             startActivity(Intent(this, MyCodeActivity::class.java))
         }
-
-        if (intent.getIntExtra(EXTRA_TAB, TAB_CODE) == TAB_GROUP) selectTab(TAB_GROUP)
     }
 
     private fun pasteInto(field: EditText) {
@@ -143,7 +136,6 @@ class NewMessageActivity : SecureActivity() {
         if (group) loadContacts()
     }
 
-    /** The people who can be put in a group: direct chats that aren't unanswered requests. */
     private fun loadContacts() {
         if (contactsLoaded) return
         contactsLoaded = true
@@ -181,12 +173,12 @@ class NewMessageActivity : SecureActivity() {
         if (creating) return
         val name = groupNameField.text.toString().trim()
         if (name.isEmpty()) {
-            Toast.makeText(this, getString(R.string.create_group_need_name), Toast.LENGTH_SHORT).show()
+            toast(R.string.create_group_need_name)
             return
         }
         val members = memberBoxes.filter { it.isChecked }.mapNotNull { it.tag as? Long }
         if (members.isEmpty()) {
-            Toast.makeText(this, getString(R.string.create_group_need_members), Toast.LENGTH_SHORT).show()
+            toast(R.string.create_group_need_members)
             return
         }
         creating = true
@@ -198,17 +190,13 @@ class NewMessageActivity : SecureActivity() {
                 runCatching { core.createGroup(name, members) }
             }
             if (result.isSuccess) {
-                Toast.makeText(this@NewMessageActivity, getString(R.string.create_group_done), Toast.LENGTH_SHORT).show()
+                toast(R.string.create_group_done)
                 finish()
             } else {
                 creating = false
                 createButton.isEnabled = true
                 createButton.text = getString(R.string.action_create_group)
-                Toast.makeText(
-                    this@NewMessageActivity,
-                    getString(R.string.toast_failed, result.exceptionOrNull()?.message ?: ""),
-                    Toast.LENGTH_SHORT,
-                ).show()
+                toast(getString(R.string.toast_failed, result.exceptionOrNull()?.message ?: ""))
             }
         }
     }
@@ -229,29 +217,25 @@ class NewMessageActivity : SecureActivity() {
         val name = contactNameField.text.toString().trim()
         val code = shareCodeField.text.toString().trim()
         if (code.isEmpty()) {
-            Toast.makeText(this, getString(R.string.add_contact_need_code), Toast.LENGTH_SHORT).show()
+            toast(R.string.add_contact_need_code)
             return
         }
         val core = app.niix ?: return
         lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) {
-                // Without a name, the start of their code tells them apart until renamed.
                 runCatching { core.addContact(code, name.ifEmpty { code.trim().substringAfter(':').filter { it.isLetterOrDigit() }.take(8) }) }
             }
             if (result.isSuccess) {
-                Toast.makeText(this@NewMessageActivity, getString(R.string.toast_contact_added), Toast.LENGTH_SHORT).show()
+                toast(R.string.toast_contact_added)
                 finish()
             } else {
-                Toast.makeText(this@NewMessageActivity, getString(R.string.toast_failed, result.exceptionOrNull()?.message ?: ""), Toast.LENGTH_SHORT).show()
+                toast(getString(R.string.toast_failed, result.exceptionOrNull()?.message ?: ""))
             }
         }
     }
 
-    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
-
+    // ---- Constants ----
     companion object {
-        /** Which tab to open on: [TAB_CODE] (the default) or [TAB_GROUP]. */
-        const val EXTRA_TAB = "tab"
         const val TAB_CODE = 0
         const val TAB_SCAN = 1
         const val TAB_GROUP = 2

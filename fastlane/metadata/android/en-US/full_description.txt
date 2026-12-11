@@ -1,0 +1,25 @@
+NiiX is a private messenger. Every message, call and file goes over Tor, straight from your phone to your contact's, encrypted end to end with the Signal protocol. There is no NiiX server and no account: you pick a name, share your code, and that's it.
+
+What it does:
+* Nobody in between: each device is its own Tor onion service, so messages go from device to device. Nobody sees who talks to whom, and your IP address stays hidden from your contacts too.
+* Signal-grade encryption (libsignal) for messages, files, voice messages and calls, with safety numbers to check a contact is who they say.
+* No phone number, no email: add people with a share code or a QR code.
+* Messages still arrive when your contact is offline: they wait, encrypted twice, on public relays that can't tell who they're from or for, for up to 14 days.
+* Groups, voice messages, photos, files and one-to-one voice calls, with replies, read receipts, deleting for everyone and disappearing messages (5 minutes, 1 hour, 1 day or 1 week).
+* Photos and videos sent without their metadata: the place, the camera and the dates are removed before anything is encrypted.
+* Voice messages with a warped background, so the sound around you is harder to use to work out where you were.
+* Locks itself: a passcode typed on NiiX's own keyboard, screenshots blocked, and new messages blurred until you tap them.
+* Wipes itself when it has to: a wipe button, wipe if not used for 3 hours to 7 days, a duress passcode that wipes and opens a harmless decoy account, and remote wipe by contacts you choose.
+* Linked devices: use the same account on your phone and your Linux computer.
+* Six themes and twelve languages.
+
+What it can't do:
+* It's slower than ordinary messengers: everything goes through Tor, so the first message after a while can take several seconds, and calls have a noticeable delay.
+* Your internet provider can see that you use Tor, though not who you talk to or what you say.
+* Both sides need NiiX: it can't message phone numbers or people on other apps.
+* No video calls and no group calls.
+* The voice warping makes locating a recording harder, not impossible.
+* It hasn't had an independent security audit yet. It's built on Tor and libsignal, which are well studied, but NiiX's own code hasn't been checked by an outside expert.
+* A lost passcode can't be recovered, and neither can an account without a backup.
+
+NiiX is free software under the GNU Affero General Public License version 3.

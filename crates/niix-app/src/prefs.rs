@@ -1,40 +1,23 @@
-//! How the app looks and behaves on this device: the theme, the language, whether closing the
-//! window keeps NiiX running in the tray, and whether it stays connected while locked.
-//!
-//! These are kept in a small plain file beside the vault, not in the encrypted database,
-//! because the lock screen needs them before anything is unlocked. Nothing in it is private.
+use std::path::Path;
 
-use std::io::Write;
-use std::path::{Path, PathBuf};
-
-/// The file the preferences are kept in, in the data directory.
 pub const PREFS_FILE: &str = "prefs";
-/// The most of the file that is read. It is a few dozen bytes.
 const MAX_PREFS_BYTES: u64 = 4096;
 
-/// The six looks. The first four are dark, each with its own colour.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Theme {
-    /// Black, with NiiX's pink.
     #[default]
     Pink,
-    /// Black, with green.
     Green,
-    /// Black, with orange.
     Orange,
-    /// Black, with royal blue.
     RoyalBlue,
-    /// White, with pink.
     Light,
-    /// Dark grey rather than black, with pink.
     Dark,
 }
 
+// ---- Theme ----
 impl Theme {
-    /// Every theme, in the order they are offered.
     pub const ALL: [Self; 6] = [Self::Pink, Self::Green, Self::Orange, Self::RoyalBlue, Self::Light, Self::Dark];
 
-    /// The name it is stored under. Never changes.
     pub fn key(self) -> &'static str {
         match self {
             Self::Pink => "pink",
@@ -46,12 +29,10 @@ impl Theme {
         }
     }
 
-    /// The theme stored as `key`.
     pub fn from_key(key: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|t| t.key() == key)
     }
 
-    /// Its colours.
     pub fn palette(self) -> Palette {
         const BLACK: Palette = Palette {
             dark: true,
@@ -97,76 +78,42 @@ impl Theme {
     }
 }
 
-/// A theme's colours, each as `0xRRGGBB`. Both apps draw from these, so they look the same.
-///
-/// Every text colour reads at a contrast of at least 4.5 to 1 against the colours it is drawn
-/// on (the accessibility guidelines' level for body text).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Palette {
-    /// Light text on dark backgrounds, or the reverse.
     pub dark: bool,
-    /// Buttons, badges, the selection: filled with this.
     pub accent: u32,
-    /// Text and icons on [`Palette::accent`].
     pub on_accent: u32,
-    /// The accent as text on the background: links, names in groups.
     pub accent_text: u32,
-    /// Behind everything.
     pub background: u32,
-    /// Header bars and the side panel.
     pub surface: u32,
-    /// Message bubbles, the box messages are typed in, cards.
     pub card: u32,
-    /// Menus and popups, above the rest.
     pub raised: u32,
-    /// Text.
     pub text: u32,
-    /// Quieter text: times, previews.
     pub muted: u32,
-    /// Warnings and destructive buttons.
     pub danger: u32,
 }
 
-/// The preferences.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Prefs {
-    /// The look.
     pub theme: Theme,
-    /// On a desktop: closing the window leaves NiiX running in the tray, reachable and
-    /// notifying, rather than quitting. Only used where there is a tray.
     pub close_to_tray: bool,
-    /// The language chosen in the settings, one of [`crate::i18n::LANGUAGES`]; `None` follows
-    /// the system's.
     pub language: Option<&'static str>,
-    /// While locked, stay off the network: nothing arrives until the app is unlocked, and
-    /// nothing that could receive is kept on the device outside the encrypted database.
     pub disconnect_when_locked: bool,
-    /// While locked, calls from contacts allowed to call still ring.
     pub ring_when_locked: bool,
-    /// With a passcode, lock by itself: on a phone a minute after leaving the app; on a desktop
-    /// when the window is closed to the tray, or after five minutes without use.
     pub auto_lock: bool,
-    /// Erase everything if NiiX hasn't been open for this many hours; 0 for never.
     pub wipe_after_hours: u32,
-    /// The wipe button erases at once, without asking first.
     pub wipe_without_asking: bool,
-    /// Pictures in chats are blurred until tapped or clicked.
     pub blur_previews: bool,
-    /// On a phone, screenshots and screen recordings of NiiX are blocked. Allowed by default.
     pub block_screenshots: bool,
-    /// On a desktop, NiiX starts at login, hidden in the tray.
     pub start_at_login: bool,
-    /// Updates are looked for and fetched over Tor; off, over an ordinary connection.
     pub update_over_tor: bool,
-    /// Pre-releases are offered as updates too.
     pub prereleases: bool,
-    /// On a phone, NiiX's own keyboard is used instead of the phone's.
     pub own_keyboard: bool,
 }
 
-/// The choices offered for "wipe if not used", in hours.
-pub const WIPE_AFTER_CHOICES: [u32; 5] = [3, 12, 24, 72, 168];
+pub const MAX_WIPE_AFTER_HOURS: u32 = 168;
 
+// ---- Prefs ----
 impl Default for Prefs {
     fn default() -> Self {
         Self {
@@ -179,7 +126,7 @@ impl Default for Prefs {
             wipe_after_hours: 0,
             wipe_without_asking: false,
             blur_previews: true,
-            block_screenshots: false,
+            block_screenshots: true,
             start_at_login: false,
             update_over_tor: true,
             prereleases: false,
@@ -189,8 +136,6 @@ impl Default for Prefs {
 }
 
 impl Prefs {
-    /// Reads them from `dir`. Anything missing, unknown or unreadable is the default: a damaged
-    /// file must never keep the app from starting.
     pub fn load(dir: &Path) -> Self {
         let mut prefs = Self::default();
         let Ok(text) = read_small(&dir.join(PREFS_FILE)) else { return prefs };
@@ -202,7 +147,7 @@ impl Prefs {
                     }
                 }
                 Some(("language", value)) => {
-                    prefs.language = crate::i18n::LANGUAGES.iter().map(|(code, _)| *code).find(|c| *c == value.trim());
+                    prefs.language = crate::i18n::known(value.trim());
                 }
                 Some(("close-to-tray", value)) => match value.trim() {
                     "1" => prefs.close_to_tray = true,
@@ -211,7 +156,7 @@ impl Prefs {
                 },
                 Some(("wipe-after-hours", value)) => {
                     prefs.wipe_after_hours =
-                        value.trim().parse().ok().filter(|h| WIPE_AFTER_CHOICES.contains(h)).unwrap_or(0);
+                        value.trim().parse().ok().filter(|h| *h <= MAX_WIPE_AFTER_HOURS).unwrap_or(0);
                 }
                 Some(("wipe-without-asking", value)) => prefs.wipe_without_asking = value.trim() == "1",
                 Some(("blur-previews", value)) => prefs.blur_previews = value.trim() != "0",
@@ -241,8 +186,6 @@ impl Prefs {
         prefs
     }
 
-    /// Writes them to `dir`, replacing the old file in one step, so a crash half-way leaves the
-    /// old preferences rather than none.
     pub fn save(&self, dir: &Path) -> std::io::Result<()> {
         let mut text = format!(
             "theme={}\nclose-to-tray={}\ndisconnect-when-locked={}\nring-when-locked={}\nauto-lock={}\n\
@@ -265,14 +208,7 @@ impl Prefs {
         if let Some(language) = self.language {
             text.push_str(&format!("language={language}\n"));
         }
-        let target = dir.join(PREFS_FILE);
-        let temporary: PathBuf = dir.join(format!("{PREFS_FILE}.new"));
-        {
-            let mut file = std::fs::File::create(&temporary)?;
-            file.write_all(text.as_bytes())?;
-            file.sync_all()?;
-        }
-        std::fs::rename(&temporary, &target)
+        crate::write_private(&dir.join(PREFS_FILE), text.as_bytes())
     }
 }
 
@@ -283,6 +219,7 @@ fn read_small(path: &Path) -> std::io::Result<String> {
     Ok(text)
 }
 
+// ---- Tests ----
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::indexing_slicing, clippy::arithmetic_side_effects)]
 mod tests {
@@ -356,6 +293,15 @@ mod tests {
         prefs.save(dir.path()).unwrap();
         assert_eq!(Prefs::load(dir.path()), prefs);
         assert!(!dir.path().join("prefs.new").exists());
+    }
+
+    #[test]
+    fn any_wipe_delay_up_to_a_week_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        for (hours, kept) in [(6, 6), (48, 48), (168, 168), (169, 0)] {
+            Prefs { wipe_after_hours: hours, ..Prefs::default() }.save(dir.path()).unwrap();
+            assert_eq!(Prefs::load(dir.path()).wipe_after_hours, kept);
+        }
     }
 
     #[test]

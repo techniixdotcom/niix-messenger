@@ -7,7 +7,6 @@
     android:paddingHorizontal="10dp"
     android:paddingVertical="3dp">
 
-    <!-- The quoted message above a reply. Hidden unless there's a reply target. -->
     <TextView
         android:id="@+id/quote"
         android:layout_width="wrap_content"
@@ -33,7 +32,6 @@
         android:paddingVertical="10dp"
         android:textColor="?attr/niixMessageOutText"
         android:textSize="15sp" />
-
 
     <ImageView
         android:id="@+id/attachment_image"

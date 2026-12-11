@@ -2,8 +2,6 @@ package app.niix.ui
 
 import android.Manifest
 import android.annotation.SuppressLint
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -11,9 +9,7 @@ import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
-import android.os.PersistableBundle
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.text.Editable
@@ -56,21 +52,14 @@ import uniffi.niix_ffi.NiixEvent
 import uniffi.niix_ffi.VoiceRecording
 
 class ChatActivity : SecureActivity() {
-
     private var conversationId: Long = -1
 
-    /**
-     * Null until we know. A plain false would mean "not a group" before we actually knew, and the
-     * trust banner would flash in group chats.
-     */
     private var isGroupOrNull: Boolean? = null
 
-    /** The contact of a one-to-one chat, as last read. */
     private var contact: ContactInfo? = null
 
     private val isGroup: Boolean get() = isGroupOrNull == true
 
-    /** Whether a call is possible with this contact, once known. Decides the call menu items. */
     private var callAvailability: CallAvailability? = null
     private var cameraOutput: File? = null
     private var audioRecord: AudioRecord? = null
@@ -94,8 +83,6 @@ class ChatActivity : SecureActivity() {
         if (ok && output != null) {
             sendFile(output, output.name, "image/jpeg", FileKind.IMAGE, 0u)
         } else {
-            // Cancelled, but the camera may have written half a file anyway. It would sit in cache
-            // as plaintext until the next lock, so it goes now.
             runCatching { output?.delete() }
         }
     }
@@ -123,6 +110,7 @@ class ChatActivity : SecureActivity() {
         }
     }
 
+    // ---- Lifecycle ----
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         conversationId = intent.getLongExtra(EXTRA_ID, -1)
@@ -144,9 +132,7 @@ class ChatActivity : SecureActivity() {
             onLongClick = { showMessageActions(it) },
             bindImage = { imageView, id -> bindAttachmentImage(imageView, id) },
             onOpenAttachment = { message, file -> openAttachment(message, file) },
-        ).apply {
-            blurEnabled = runCatching { app.niix?.prefs()?.blurPreviews }.getOrNull() ?: true
-        }
+        )
         list = findViewById(R.id.message_list)
         PullToRefresh.attach(this, findViewById(R.id.chat_refresh)) { load() }
         list.layoutManager = LinearLayoutManager(this).apply { stackFromEnd = true }
@@ -169,8 +155,6 @@ class ChatActivity : SecureActivity() {
 
         findViewById<ImageButton>(R.id.attach).setOnClickListener { showAttachMenu() }
 
-        // Holding send offers a call, in a circle just above it. Tapping anywhere else, or waiting,
-        // puts it away again.
         send.setOnLongClickListener {
             if (isGroupOrNull != false) {
                 toast(getString(R.string.calls_unavailable))
@@ -189,20 +173,15 @@ class ChatActivity : SecureActivity() {
             isGroupOrNull = chat.isGroup
             contact = chat.contact
             adapter.showSenders = chat.isGroup
-            invalidateOptionsMenu()
-            // onResume ran before the type was known, so the header waited for it.
             updateHeader()
         }
 
         lifecycleScope.launch {
-            // One reload per burst: each change restarts a short wait and only the last one
-            // reloads. 100 ms isn't noticeable.
             app.events.collectLatest { event ->
                 if (event is NiixEvent.Call || event is NiixEvent.RingingWhileLocked) return@collectLatest
                 delay(100)
                 if (!app.isOpen()) return@collectLatest
                 load()
-                // The contact may have allowed or stopped calls.
                 updateHeader()
             }
         }
@@ -232,7 +211,6 @@ class ChatActivity : SecureActivity() {
             .start()
     }
 
-    /** Whether [ev] lands on [view], in window coordinates. */
     private fun isOn(view: View, ev: MotionEvent): Boolean {
         if (view.visibility != View.VISIBLE) return false
         val location = IntArray(2)
@@ -242,7 +220,6 @@ class ChatActivity : SecureActivity() {
     }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-        // A touch anywhere but on the call circle, or on send that's holding to show it, puts it away.
         if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
             val quick = findViewById<View>(R.id.call_quick)
             val send = findViewById<View>(R.id.send)
@@ -283,11 +260,6 @@ class ChatActivity : SecureActivity() {
         )
     }
 
-    /**
-     * The chat's options, in the same glass dialog as Attach. Built from what's known when it opens:
-     * group or not, blocked or not, and where calls stand, so it never offers something that can't
-     * work here. Until the conversation type is known only what works everywhere is offered.
-     */
     private fun showChatMenu() {
         val group = isGroupOrNull
         val person = contact
@@ -313,8 +285,6 @@ class ChatActivity : SecureActivity() {
                 toolbar.title = it
             }
         }
-        // A safety number is between two people, so there's nothing to verify for a group as a
-        // whole; per-member verification is in group info. Blocking is of a person too.
         if (group == false && person != null) {
             add(getString(R.string.action_safety_number)) {
                 contactDialogs.showSafetyNumber(person.id) { updateHeader() }
@@ -453,11 +423,6 @@ class ChatActivity : SecureActivity() {
         }
     }
 
-    /**
-     * Records a voice message: raw sound from the microphone goes to NiiX's own recorder, which
-     * warps it so its background is harder to use to locate it, and encodes it, in memory.
-     * Nothing is written to storage; the finished message is sent straight from memory.
-     */
     @SuppressLint("MissingPermission")
     private fun startRecording() {
         val minimum = AudioRecord.getMinBufferSize(AUDIO_SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
@@ -508,7 +473,6 @@ class ChatActivity : SecureActivity() {
                 if (read == 0) continue
                 val more = voice.push(chunk.copyOf(read).asList())
                 if (!more) {
-                    // The longest a voice message may be: it is sent as it is.
                     runOnUiThread { stopRecording(true) }
                     break
                 }
@@ -560,7 +524,6 @@ class ChatActivity : SecureActivity() {
     }
 
     override fun onPause() {
-        // Leaving the screen ends a recording: it isn't sent.
         if (audioRecord != null) stopRecording(false)
         hideQuickCall()
         super.onPause()
@@ -579,7 +542,6 @@ class ChatActivity : SecureActivity() {
                     } ?: false
                     if (ok) Triple(temp, mime, name) else null
                 }.getOrNull().also { result ->
-                    // A failed copy leaves plaintext in cache until the next lock.
                     if (result == null) runCatching { temp.delete() }
                 }
             }
@@ -593,14 +555,12 @@ class ChatActivity : SecureActivity() {
         }
     }
 
-    /** The name the picked file has where it came from, if it says. */
     private fun displayNameOf(uri: Uri): String? = runCatching {
         contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
             if (cursor.moveToFirst()) cursor.getString(0) else null
         }
     }.getOrNull()
 
-    /** Sends [file], which is then deleted: it is a plaintext copy made only to be sent. */
     private fun sendFile(file: File, name: String, mime: String, kind: FileKind, durationMs: UInt) {
         val replyTo = pendingReplyTo?.id
         cancelReply()
@@ -625,16 +585,9 @@ class ChatActivity : SecureActivity() {
         load()
         withCore({ it.markRead(conversationId) })
         updateHeader()
-        // Back from the settings that let calls ring on screen: say whether it worked.
         CallReadiness.onReturn(this)
     }
 
-    /**
-     * The name, blocked state and unverified-identity warning of a direct chat, read again on every
-     * resume because the contact's profile page can change any of them. No warning in a group:
-     * there's a safety number per member and no single answer, so it would just read as "this group
-     * is insecure". Does nothing until the conversation type is known.
-     */
     private fun updateHeader() {
         val group = isGroupOrNull ?: return
         val toolbar = findViewById<MaterialToolbar>(R.id.toolbar)
@@ -650,16 +603,13 @@ class ChatActivity : SecureActivity() {
             val availability = callAvailability(person)
             if (availability != callAvailability) {
                 callAvailability = availability
-                invalidateOptionsMenu()
             }
-            // Calls allowed with them: make sure this phone can actually ring for one.
             if (availability == CallAvailability.READY || availability == CallAvailability.WAITING_FOR_THEM) {
                 CallReadiness.promptIfNeeded(this)
             }
         }
     }
 
-    /** The contact's profile in a direct chat, the group's details in a group. */
     private fun openDetails() {
         val group = isGroupOrNull ?: return
         if (group) {
@@ -688,10 +638,6 @@ class ChatActivity : SecureActivity() {
         }
     }
 
-    /**
-     * The message the next send replies to, or null. Cleared after sending so replying is always
-     * deliberate, not a mode you forget you're in.
-     */
     private var pendingReplyTo: MessageInfo? = null
 
     private fun wireReplyCancel() {
@@ -699,15 +645,7 @@ class ChatActivity : SecureActivity() {
     }
 
     private fun copyMessage(message: MessageInfo) {
-        val clip = ClipData.newPlainText("", message.body)
-        clip.description.extras = PersistableBundle().apply {
-            putBoolean("android.content.extra.IS_SENSITIVE", true)
-        }
-        getSystemService(ClipboardManager::class.java)?.setPrimaryClip(clip)
-        // Android 13+ shows its own copy confirmation; older versions show nothing unless we do.
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-            toast(getString(R.string.message_copied))
-        }
+        copyText(message.body, R.string.message_copied, sensitive = true)
     }
 
     private fun beginReply(message: MessageInfo) {
@@ -762,7 +700,6 @@ class ChatActivity : SecureActivity() {
         else -> super.onOptionsItemSelected(item)
     }
 
-    /** Calls if both have allowed it, otherwise says what's missing and offers to fix this side. */
     private fun placeCall() {
         if (isGroupOrNull != false) {
             toast(getString(R.string.calls_unavailable))
@@ -772,11 +709,7 @@ class ChatActivity : SecureActivity() {
             contact = person
             val availability = callAvailability(person)
             callAvailability = availability
-            invalidateOptionsMenu()
             when (availability) {
-                // Waiting means only that their "I allow calls" hasn't reached this phone, which over
-                // Tor can lag. Their phone decides, and refuses before ringing if they haven't, so
-                // the call is tried rather than refused here on what may be old news.
                 CallAvailability.READY, CallAvailability.WAITING_FOR_THEM -> CallActivity.call(this, conversationId)
                 CallAvailability.NOT_ALLOWED, CallAvailability.NEEDS_VERIFICATION -> confirmAllowCalls(availability)
                 CallAvailability.UNAVAILABLE -> toast(getString(R.string.calls_unavailable))
@@ -796,10 +729,6 @@ class ChatActivity : SecureActivity() {
         }
     }
 
-    /**
-     * Says what allowing calls means before doing it. Calls are only for verified contacts, so an
-     * unverified one is sent to the safety number first.
-     */
     private fun confirmAllowCalls(availability: CallAvailability) {
         val person = contact ?: return
         if (availability == CallAvailability.NEEDS_VERIFICATION) {
@@ -832,7 +761,6 @@ class ChatActivity : SecureActivity() {
 
     private fun showMessageActions(message: MessageInfo) {
         val options = mutableListOf(getString(R.string.action_reply))
-        // Only offer Copy when there's text; for a file without a caption it would copy nothing.
         if (message.body.isNotBlank()) {
             options.add(getString(R.string.action_copy))
         }
@@ -842,7 +770,6 @@ class ChatActivity : SecureActivity() {
         options.add(getString(R.string.delete_for_me))
         if (message.outgoing) options.add(getString(R.string.delete_for_everyone))
         niixDialog(this)
-            // No title, the options speak for themselves.
             .setItems(options.toTypedArray()) { _, which ->
                 when (options[which]) {
                     getString(R.string.action_reply) -> beginReply(message)
@@ -890,23 +817,12 @@ class ChatActivity : SecureActivity() {
                         .putExtra(MediaViewerActivity.EXTRA_MIME, mime),
                 )
             } else {
-                // Anything that isn't media gets saved instead of opened. The decrypted file lives
-                // in our cache, which is cleared whenever the app locks, so another app opening it
-                // could lose access at any moment. Saving to Downloads gives the user a real file.
                 confirmSaveToDownloads(message, file, dest)
             }
         }
     }
 
-    /**
-     * Asks before writing a decrypted file outside the app.
-     *
-     * This is the one action that leaves a plaintext copy somewhere we don't control: the duress
-     * wipe can't reach it, other apps can read it, and it outlives uninstalling NiiX. Fine to want,
-     * but it should be a choice, not a side effect of tapping a file.
-     */
     private fun confirmSaveToDownloads(message: MessageInfo, file: FileInfo, decrypted: File) {
-        // Built from the message and type rather than the sender's file name, which is theirs.
         val name = "niix-${message.id}${extensionFor(file.mime)}"
         niixDialog(this)
             .setTitle(R.string.attachment_save_title)
@@ -936,7 +852,6 @@ class ChatActivity : SecureActivity() {
             resolver.delete(uri, null, null)
             return@runCatching false
         }
-        // Only cleared once the copy is complete, so other apps never see a half-written file.
         values.clear()
         values.put(MediaStore.Downloads.IS_PENDING, 0)
         resolver.update(uri, values, null, null)
@@ -948,18 +863,16 @@ class ChatActivity : SecureActivity() {
         return if (!ext.isNullOrEmpty()) ".$ext" else ""
     }
 
+    // ---- Constants ----
     companion object {
         const val EXTRA_ID = "conversation_id"
         const val EXTRA_TITLE = "conversation_title"
 
-        /** How long the call circle stays up after holding send, if it isn't used. */
         private const val QUICK_CALL_SHOWN_MILLIS = 4_000L
         private const val QUICK_CALL_ANIMATION_MILLIS = 150L
 
-        /** Pictures shown in the chat are read into memory; bigger ones open in the viewer only. */
         private const val MAX_INLINE_IMAGE_BYTES = 20_971_520uL
 
-        /** The microphone's rate, the one Opus is made at: no resampling on the way. */
         private const val AUDIO_SAMPLE_RATE = 48_000
     }
 }

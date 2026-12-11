@@ -3,9 +3,6 @@ plugins {
     alias(libs.plugins.kotlin.android)
 }
 
-// One version for everything: the workspace's, in the Rust Cargo.toml. The version code is
-// worked out from it the same way the core does (major * 10000 + minor * 100 + patch), so the
-// core's update check and Android agree on what is newer.
 val niixVersion: String = run {
     val cargo = rootProject.file("../Cargo.toml").readText()
     val section = cargo.substringAfter("[workspace.package]")
@@ -19,7 +16,6 @@ val niixVersionCode: Int = niixVersion.split('.').map { it.toInt() }.let { (majo
 }
 
 android {
-    // Set by build-android.sh: the NDK that built the Rust libraries, so packaging can strip them.
     providers.gradleProperty("niixNdkVersion").orNull?.let { ndkVersion = it }
     namespace = "app.niix"
     compileSdk = 36
@@ -47,8 +43,6 @@ android {
         }
     }
 
-    // "full" tells the user when a signed release is newer; "play" is for Google Play, which
-    // delivers updates itself and doesn't allow pointing to downloads elsewhere.
     flavorDimensions += "store"
     productFlavors {
         create("full") {
@@ -59,6 +53,10 @@ android {
             dimension = "store"
             buildConfigField("boolean", "UPDATES", "false")
         }
+        create("fdroid") {
+            dimension = "store"
+            buildConfigField("boolean", "UPDATES", "false")
+        }
     }
 
     buildTypes {
@@ -66,7 +64,6 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            // Signed by the build script with your own key; see build-android.sh.
             signingConfig = signingConfigs.findByName("release")
         }
     }
@@ -77,12 +74,7 @@ android {
     }
 
     androidResources {
-        // Only the languages NiiX is translated into. Libraries ship their own strings in dozens
-        // more, and without this a phone in, say, Dutch would show NiiX in English with the odd
-        // library dialog in Dutch.
         localeFilters += listOf("en", "de", "fr", "es", "it", "ru", "fa", "zh", "ar", "ja", "th", "ko")
-        // Lists those languages for Android 13+'s per-app language setting, so someone can run NiiX
-        // in a different language from the rest of the phone. Needs res/resources.properties.
         generateLocaleConfig = true
     }
 
@@ -92,7 +84,6 @@ android {
 
     packaging {
         jniLibs {
-            // The Rust library is loaded straight from the APK.
             useLegacyPackaging = false
         }
     }
@@ -117,6 +108,5 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.zxing.core)
     implementation(libs.zxing.embedded)
-    // What the generated bindings call the Rust library through.
     implementation("${libs.jna.get()}@aar")
 }

@@ -48,7 +48,6 @@
         android:textColor="?attr/niixOnSurfaceMuted"
         android:textSize="16sp" />
 
-    <!-- How the other side's audio is arriving over Tor. Only shown when it isn't fine. -->
     <TextView
         android:id="@+id/call_quality"
         android:layout_width="wrap_content"

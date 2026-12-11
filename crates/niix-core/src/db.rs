@@ -1,10 +1,3 @@
-//! The encrypted database: one SQLCipher file holding everything the app remembers.
-//!
-//! The whole file is encrypted, page by page, with a key derived from the master key (see
-//! [`crate::vault`]); nothing in it, not even table names, is readable without that key. The
-//! schema is versioned and only ever moves forward, one migration per version, each applied in
-//! its own transaction so an interrupted upgrade leaves the previous version intact.
-
 use std::path::Path;
 
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
@@ -12,32 +5,19 @@ use zeroize::Zeroizing;
 
 use crate::vault::KEY_LEN;
 
-/// What can go wrong with the database.
 #[derive(Debug, thiserror::Error)]
 pub enum DbError {
-    /// The key doesn't open this file (or the file isn't a NiiX database at all).
     #[error("the database key is wrong")]
     WrongKey,
-    /// The file was written by a newer version of NiiX than this one.
     #[error("the database is from a newer version (schema {found}, this build knows {known})")]
-    TooNew {
-        /// Schema version in the file.
-        found: u32,
-        /// Newest schema version this build has migrations for.
-        known: u32,
-    },
-    /// Anything else SQLite reports.
+    TooNew { found: u32, known: u32 },
     #[error("database error: {0}")]
     Sqlite(#[from] rusqlite::Error),
-    /// A path SQLite can't be given.
     #[error("the path can't be used")]
     BadPath,
 }
 
-/// Each entry takes the schema from its index to index + 1. Never edit one that has shipped:
-/// add another.
 const MIGRATIONS: &[&str] = &[
-    // 1: the first schema.
     "
     CREATE TABLE settings (
         key   TEXT PRIMARY KEY NOT NULL,
@@ -128,7 +108,6 @@ const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (kyber_id, signed_id, base_key)
     ) STRICT, WITHOUT ROWID;
     ",
-    // 2: attachments.
     "
     CREATE TABLE attachments (
         message_id  INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
@@ -146,16 +125,12 @@ const MIGRATIONS: &[&str] = &[
 
     ALTER TABLE outbox ADD COLUMN kind INTEGER NOT NULL DEFAULT 0;
     ",
-    // 3: groups keep a revision of their membership, who may remove members, whether the user
-    // has taken them up, and whether this device has left.
     "
     ALTER TABLE conversations ADD COLUMN revision INTEGER NOT NULL DEFAULT 0;
     ALTER TABLE conversations ADD COLUMN left INTEGER NOT NULL DEFAULT 0 CHECK (left IN (0, 1));
     ALTER TABLE conversations ADD COLUMN accepted INTEGER NOT NULL DEFAULT 1 CHECK (accepted IN (0, 1));
     ALTER TABLE conversations ADD COLUMN admin TEXT;
     ",
-    // 4: linked devices. A contact's other devices, their signed list, and which revision of
-    // this account's own list they have been sent.
     "
     CREATE TABLE contact_devices (
         address    TEXT PRIMARY KEY NOT NULL,
@@ -167,10 +142,6 @@ const MIGRATIONS: &[&str] = &[
     ALTER TABLE contacts ADD COLUMN devices_revision INTEGER NOT NULL DEFAULT 0;
     ALTER TABLE contacts ADD COLUMN devices_sent INTEGER NOT NULL DEFAULT 0;
     ",
-    // 5: offline delivery through Nostr relays. The mailboxes this device listens on, one per
-    // device that writes to it, with the relay settings it last told that device; the mailboxes
-    // it leaves envelopes in for others; events already handled; and when each outbox item was
-    // last left on relays.
     "
     CREATE TABLE mailboxes_in (
         device   TEXT PRIMARY KEY NOT NULL,
@@ -189,9 +160,6 @@ const MIGRATIONS: &[&str] = &[
     CREATE INDEX relay_seen_by_age ON relay_seen(at);
     ALTER TABLE outbox ADD COLUMN relayed_at INTEGER NOT NULL DEFAULT 0;
     ",
-    // 6: calls only between people who allowed them. Whether this account allows calls with a
-    // contact, whether they said they allow them, and the keys their devices gave for ringing
-    // them while locked.
     "
     ALTER TABLE contacts ADD COLUMN they_allow_calls INTEGER NOT NULL DEFAULT 0 CHECK (they_allow_calls IN (0, 1));
     ALTER TABLE contacts ADD COLUMN may_wipe INTEGER NOT NULL DEFAULT 0 CHECK (may_wipe IN (0, 1));
@@ -201,7 +169,6 @@ const MIGRATIONS: &[&str] = &[
         key    BLOB NOT NULL
     ) STRICT, WITHOUT ROWID;
     ",
-    // 7: replies and profile pictures (muting was in the first schema).
     "
     ALTER TABLE messages ADD COLUMN reply_to BLOB CHECK (reply_to IS NULL OR length(reply_to) = 16);
     ALTER TABLE contacts ADD COLUMN picture BLOB;
@@ -209,27 +176,44 @@ const MIGRATIONS: &[&str] = &[
     ",
 ];
 
-/// The newest schema version this build knows.
 pub const SCHEMA_VERSION: u32 = MIGRATIONS.len() as u32;
 
-/// An open, unlocked database.
+fn key_literal(key: &[u8; KEY_LEN]) -> Zeroizing<String> {
+    let mut literal = Zeroizing::new(String::with_capacity(KEY_LEN * 2 + 3));
+    literal.push_str("x'");
+    literal.push_str(&data_encoding::HEXLOWER.encode(key));
+    literal.push('\'');
+    literal
+}
+
+pub fn get_setting(conn: &Connection, key: &str) -> rusqlite::Result<Option<Vec<u8>>> {
+    conn.query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| r.get(0)).optional()
+}
+
+pub fn put_setting(conn: &Connection, key: &str, value: &[u8]) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT INTO settings (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        rusqlite::params![key, value],
+    )
+    .map(|_| ())
+}
+
+pub fn drop_setting(conn: &Connection, key: &str) -> rusqlite::Result<()> {
+    conn.execute("DELETE FROM settings WHERE key = ?1", [key]).map(|_| ())
+}
+
 #[derive(Debug)]
 pub struct Database {
     conn: Connection,
 }
 
+// ---- Database ----
 impl Database {
-    /// Opens the database at `path`, creating it if it doesn't exist, and brings its schema up
-    /// to date.
     pub fn open(path: &Path, key: &[u8; KEY_LEN]) -> Result<Self, DbError> {
         let flags = OpenFlags::SQLITE_OPEN_READ_WRITE
             | OpenFlags::SQLITE_OPEN_CREATE
             | OpenFlags::SQLITE_OPEN_NO_MUTEX
             | OpenFlags::SQLITE_OPEN_NOFOLLOW;
-        // SQLite refuses a path with a link anywhere in it, and the folders apps are given often
-        // have one: Android's /data/user/0 is a link to /data/data, and some Linux systems link
-        // /home. The folder is resolved to its real place first; the file itself still may not
-        // be a link.
         let name = path.file_name().ok_or(DbError::BadPath)?;
         let folder = match path.parent() {
             Some(parent) if !parent.as_os_str().is_empty() => parent,
@@ -239,23 +223,15 @@ impl Database {
         Self::prepare(Connection::open_with_flags(&real, flags)?, key)
     }
 
-    /// A database that lives only in memory, for tests.
     pub fn open_in_memory(key: &[u8; KEY_LEN]) -> Result<Self, DbError> {
         Self::prepare(Connection::open_in_memory()?, key)
     }
 
     fn prepare(conn: Connection, key: &[u8; KEY_LEN]) -> Result<Self, DbError> {
-        // A raw key: ours is already 32 uniformly random bytes, so SQLCipher's own passphrase
-        // stretching would only cost time. Held in a buffer that is wiped afterwards.
-        let mut literal = Zeroizing::new(String::with_capacity(KEY_LEN * 2 + 3));
-        literal.push_str("x'");
-        literal.push_str(&data_encoding::HEXLOWER.encode(key));
-        literal.push('\'');
+        let literal = key_literal(key);
         conn.pragma_update(None, "key", literal.as_str())?;
-        // Wipe SQLCipher's own working memory when it's freed.
         conn.pragma_update(None, "cipher_memory_security", "ON")?;
 
-        // The first real read is what tells a right key from a wrong one.
         let readable: Result<i64, _> = conn.query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get(0));
         match readable {
             Ok(_) => {}
@@ -266,11 +242,9 @@ impl Database {
         }
 
         conn.pragma_update(None, "foreign_keys", "ON")?;
-        // Deleted rows are overwritten, not just unlinked: a deleted message is gone.
         conn.pragma_update(None, "secure_delete", "ON")?;
         conn.pragma_update(None, "temp_store", "MEMORY")?;
         conn.pragma_update(None, "trusted_schema", "OFF")?;
-        // Write-ahead log with full sync: a message we acknowledged survives a power cut.
         let _mode: String = conn.query_row("PRAGMA journal_mode = WAL", [], |r| r.get(0))?;
         conn.pragma_update(None, "synchronous", "FULL")?;
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
@@ -280,12 +254,8 @@ impl Database {
         Ok(db)
     }
 
-    /// Copies the whole database to a new file at `path`, encrypted with `key`, for a backup.
     pub fn export(&self, path: &Path, key: &[u8; KEY_LEN]) -> Result<(), DbError> {
-        let mut literal = Zeroizing::new(String::with_capacity(KEY_LEN * 2 + 3));
-        literal.push_str("x'");
-        literal.push_str(&data_encoding::HEXLOWER.encode(key));
-        literal.push('\'');
+        let literal = key_literal(key);
         let target = path.to_str().ok_or(DbError::BadPath)?;
         self.conn.execute("ATTACH DATABASE ?1 AS backup KEY ?2", rusqlite::params![target, literal.as_str()])?;
         let exported = self
@@ -317,44 +287,26 @@ impl Database {
         Ok(())
     }
 
-    /// The schema version of the open file.
     pub fn schema_version(&self) -> Result<u32, DbError> {
         Ok(self.conn.query_row("PRAGMA user_version", [], |r| r.get(0))?)
     }
 
-    /// The connection, for the modules that own each table.
     pub fn connection(&self) -> &Connection {
         &self.conn
     }
 
-    /// The connection, for work that needs a transaction.
-    pub fn connection_mut(&mut self) -> &mut Connection {
-        &mut self.conn
-    }
-
-    /// Reads a setting.
     pub fn setting(&self, key: &str) -> Result<Option<Vec<u8>>, DbError> {
-        Ok(self.conn.query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| r.get(0)).optional()?)
+        Ok(get_setting(&self.conn, key)?)
     }
 
-    /// Writes a setting, replacing any earlier value.
     pub fn set_setting(&self, key: &str, value: &[u8]) -> Result<(), DbError> {
-        self.conn.execute(
-            "INSERT INTO settings (key, value) VALUES (?1, ?2)
-             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            rusqlite::params![key, value],
-        )?;
-        Ok(())
+        Ok(put_setting(&self.conn, key, value)?)
     }
 
-    /// Removes a setting. Removing one that isn't there is not an error.
     pub fn remove_setting(&self, key: &str) -> Result<(), DbError> {
-        self.conn.execute("DELETE FROM settings WHERE key = ?1", [key])?;
-        Ok(())
+        Ok(drop_setting(&self.conn, key)?)
     }
 
-    /// Folds the write-ahead log into the main file and closes it, so nothing is left behind in
-    /// side files when the app locks.
     pub fn close(self) -> Result<(), DbError> {
         let _: (i64, i64, i64) =
             self.conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
@@ -362,6 +314,7 @@ impl Database {
     }
 }
 
+// ---- Tests ----
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
@@ -371,7 +324,6 @@ mod tests {
 
     #[test]
     fn opens_through_a_symlinked_folder() {
-        // Android hands apps /data/user/0/<app>/files, where /data/user/0 is a link to /data/data.
         let real = tempfile::tempdir().unwrap();
         let links = tempfile::tempdir().unwrap();
         let linked = links.path().join("linked");
@@ -418,7 +370,6 @@ mod tests {
         assert!(!has(b"CONTACT-NAME-MARKER"));
         assert!(!has(b"SQLite format 3"));
         assert!(!has(b"CREATE TABLE"));
-        // Still opens with the right key after the failed attempt.
         assert!(Database::open(&path, &KEY).is_ok());
     }
 
@@ -437,14 +388,12 @@ mod tests {
         let db = Database::open_in_memory(&KEY).unwrap();
         let c = db.connection();
         c.execute("INSERT INTO contacts (id, address, name, created_at) VALUES (1, 'a', 'A', 1)", []).unwrap();
-        // The same address twice is refused.
         assert!(c.execute("INSERT INTO contacts (address, name, created_at) VALUES ('a', 'B', 1)", []).is_err());
         c.execute(
             "INSERT INTO conversations (id, kind, contact_id, title, last_activity) VALUES (1, 0, 1, 'A', 1)",
             [],
         )
         .unwrap();
-        // A direct chat without a contact, or a message without a chat, can't exist.
         assert!(c.execute("INSERT INTO conversations (kind, title, last_activity) VALUES (0, 'x', 1)", []).is_err());
         assert!(
             c.execute(
@@ -460,7 +409,6 @@ mod tests {
             [],
         )
         .unwrap();
-        // Deleting the contact takes the chat and its messages with it.
         c.execute("DELETE FROM contacts WHERE id = 1", []).unwrap();
         let left: i64 = c.query_row("SELECT count(*) FROM messages", [], |r| r.get(0)).unwrap();
         assert_eq!(left, 0);

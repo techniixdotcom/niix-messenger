@@ -7,8 +7,6 @@
     android:paddingHorizontal="10dp"
     android:paddingVertical="3dp">
 
-    <!-- The quoted message above a reply. Hidden unless there's a reply target. -->
-    <!-- Sender name. Shown in groups, hidden in direct chats where it's obvious. -->
     <TextView
         android:id="@+id/sender"
         android:layout_width="wrap_content"
@@ -45,7 +43,6 @@
         android:paddingVertical="10dp"
         android:textColor="?attr/niixOnSurface"
         android:textSize="15sp" />
-
 
     <ImageView
         android:id="@+id/attachment_image"

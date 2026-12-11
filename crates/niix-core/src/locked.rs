@@ -1,24 +1,3 @@
-//! Receiving while locked.
-//!
-//! With a passcode, the database is only open after unlocking, and with it the Signal sessions
-//! that decrypt messages. So that messages still arrive while NiiX is locked (after the phone
-//! restarts, or Android ends the app), a small part is kept outside the database:
-//!
-//! - **The locked state**: the onion service's key, and the mailboxes this device listens on
-//!   with its relays. Sealed with a key from the device secret alone (the phone's keystore, the
-//!   desktop keyring), not the passcode, so it can be used while locked. Someone who can run code
-//!   as the app could take it without the passcode, though not read any message: messages need
-//!   the Signal sessions, which are in the database. "Disconnect when locked" deletes it.
-//! - **The locked inbox**: what arrives while locked, still Signal-encrypted, each record sealed
-//!   again with the same key. On unlocking it is taken in as if it had just arrived, and deleted.
-//!
-//! While locked, a direct delivery is acknowledged as soon as it is in the inbox: the sender
-//! counts it as delivered. Files wait until NiiX is unlocked; so does anyone with no session
-//! yet, since starting one needs the keys in the database. A call can't be read while locked,
-//! but it can ring: a contact allowed to call sends a token made with the ring key this device
-//! gave them (see [`crate::ring`]), and the device shows only that a call is coming in. The
-//! caller tries the offer again until the device is unlocked and it comes through.
-
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -33,7 +12,9 @@ use sha2::Sha256;
 use tokio::sync::{Notify, watch};
 use zeroize::Zeroizing;
 
-use crate::nostr::{self, Filter, RelaySaid, RelayUrl, client};
+use crate::nostr::{
+    self, Filter, LOOK_BACK_SECS, QUIET_TIMEOUT, RECONNECT_FIRST, RECONNECT_MOST, RelaySaid, RelayUrl, client,
+};
 use crate::onion::OnionAddress;
 use crate::proto::{self, AckStatus, Frame, frame};
 use crate::random;
@@ -41,41 +22,26 @@ use crate::ring;
 use crate::transport::{RelayConnection, Transport};
 use crate::wire;
 
-/// The locked state's file, in the data directory.
 pub const STATE_FILE: &str = "locked";
-/// The locked inbox's file, in the data directory.
 pub const INBOX_FILE: &str = "inbox";
-/// The most the inbox holds; past this, deliveries are turned away to be tried again later.
 pub const MAX_INBOX_BYTES: u64 = 64 * 1024 * 1024;
-/// The largest single record.
 const MAX_RECORD: usize = 512 * 1024;
 const NONCE_LEN: usize = 24;
 const KEY_LABEL: &[u8] = b"niix-locked-v1";
 const RECORD_LABEL: &[u8] = b"niix-locked-record-v1";
 const STATE_LABEL: &[u8] = b"niix-locked-state-v1";
-/// How long a direct connection may stay quiet while locked.
 const IDLE_TIMEOUT: Duration = Duration::from_secs(60);
-const LOOK_BACK_SECS: u64 = 6 * 60 * 60;
-const RECONNECT_FIRST: Duration = Duration::from_secs(5);
-const RECONNECT_MOST: Duration = Duration::from_secs(5 * 60);
-const QUIET_TIMEOUT: Duration = Duration::from_secs(10 * 60);
-/// The longest a locked device rings for one ring.
 const RING_FOR: Duration = Duration::from_secs(70);
-/// How many ring nonces are remembered, to refuse one used again.
 const SEEN_RINGS: usize = 1024;
 
-/// What can go wrong with the locked files.
 #[derive(Debug, thiserror::Error)]
 pub enum LockedError {
-    /// The file can't be read or written.
     #[error("storage error: {0}")]
     Io(#[from] std::io::Error),
-    /// The file isn't one this device sealed.
     #[error("the locked state can't be opened")]
     Damaged,
 }
 
-/// The key the locked files are sealed with, from the device secret.
 pub fn locked_key(device_secret: &[u8; 32]) -> Zeroizing<[u8; 32]> {
     let hk = Hkdf::<Sha256>::new(Some(KEY_LABEL), device_secret);
     let mut key = Zeroizing::new([0u8; 32]);
@@ -99,23 +65,17 @@ fn open(key: &[u8; 32], label: &[u8], sealed: &[u8]) -> Option<Vec<u8>> {
     cipher.decrypt(&XNonce::from(nonce), Payload { msg: body, aad: label }).ok()
 }
 
-/// What the locked service needs: the onion key, the mailboxes, the relays.
 #[derive(Clone, PartialEq, Eq)]
 pub struct LockedState {
-    /// The onion service's key seed.
     pub onion_seed: Zeroizing<[u8; 32]>,
-    /// The mailboxes this device listens on: the device each is for, and its secret.
     pub mailboxes: Vec<(OnionAddress, Zeroizing<[u8; 32]>)>,
-    /// The relays it listens on; none if offline delivery is off.
     pub relays: Vec<RelayUrl>,
-    /// The seed its decoy buckets come from.
     pub decoy_seed: Zeroizing<[u8; 32]>,
-    /// For each relay, when it last sent everything it had.
     pub caught_up: HashMap<String, u64>,
-    /// The ring keys of the contacts allowed to call, without saying whose.
     pub ring_keys: Vec<Zeroizing<[u8; 32]>>,
 }
 
+// ---- LockedState ----
 impl std::fmt::Debug for LockedState {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("LockedState")
@@ -162,7 +122,6 @@ impl LockedState {
         })
     }
 
-    /// Writes the state to `dir`, sealed, replacing the old one in one step.
     pub fn save(&self, dir: &Path, key: &[u8; 32]) -> Result<(), LockedError> {
         let plain = Zeroizing::new(self.to_proto().encode_to_vec());
         let sealed = seal(key, STATE_LABEL, &plain).ok_or(LockedError::Damaged)?;
@@ -170,7 +129,6 @@ impl LockedState {
         Ok(())
     }
 
-    /// Reads the state from `dir`; `None` if there is none.
     pub fn load(dir: &Path, key: &[u8; 32]) -> Result<Option<Self>, LockedError> {
         let sealed = match std::fs::read(dir.join(STATE_FILE)) {
             Ok(bytes) => bytes,
@@ -182,7 +140,6 @@ impl LockedState {
         Self::from_proto(&parsed).map(Some).ok_or(LockedError::Damaged)
     }
 
-    /// Deletes the state from `dir`: nothing can be received while locked any more.
     pub fn delete(dir: &Path) -> std::io::Result<()> {
         match std::fs::remove_file(dir.join(STATE_FILE)) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
@@ -191,7 +148,6 @@ impl LockedState {
     }
 }
 
-/// The inbox of what arrived while locked: records of sealed deliveries, appended.
 #[derive(Debug, Clone)]
 pub struct LockedInbox {
     path: PathBuf,
@@ -199,13 +155,12 @@ pub struct LockedInbox {
     gate: Arc<Mutex<()>>,
 }
 
+// ---- LockedInbox ----
 impl LockedInbox {
-    /// The inbox in `dir`.
     pub fn new(dir: &Path, key: &[u8; 32]) -> Self {
         Self { path: dir.join(INBOX_FILE), key: Zeroizing::new(*key), gate: Arc::new(Mutex::new(())) }
     }
 
-    /// Adds a delivery. False if it couldn't be kept: the inbox is full, or the disk is.
     pub fn push(&self, deliver: &proto::Deliver) -> bool {
         let plain = deliver.encode_to_vec();
         if plain.len() > MAX_RECORD {
@@ -233,8 +188,6 @@ impl LockedInbox {
         written.is_ok()
     }
 
-    /// Everything in the inbox, oldest first, and empties it. Records that don't open (a torn
-    /// write at the end) are skipped.
     pub fn take(&self) -> Vec<proto::Deliver> {
         let _held = self.gate.lock().unwrap_or_else(PoisonError::into_inner);
         let taken = self.read_all();
@@ -242,7 +195,6 @@ impl LockedInbox {
         taken
     }
 
-    /// How many deliveries are waiting.
     pub fn len(&self) -> usize {
         let _held = self.gate.lock().unwrap_or_else(PoisonError::into_inner);
         self.read_all().len()
@@ -271,12 +223,10 @@ impl LockedInbox {
         out
     }
 
-    /// True if anything is waiting.
     pub fn is_empty(&self) -> bool {
         std::fs::metadata(&self.path).map(|m| m.len() == 0).unwrap_or(true)
     }
 
-    /// Deletes the inbox.
     pub fn delete(dir: &Path) -> std::io::Result<()> {
         match std::fs::remove_file(dir.join(INBOX_FILE)) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
@@ -285,25 +235,20 @@ impl LockedInbox {
     }
 }
 
-/// How the locked service tells the app what happens, and hears back.
 #[derive(Clone)]
 pub struct LockedSignals {
-    /// Told each time something arrives, for a notification that says nothing about it.
     pub arrived: Arc<Notify>,
-    /// True while a call rings.
     pub ringing: watch::Sender<bool>,
-    /// Told when the user turns the ringing call down.
     pub decline: Arc<Notify>,
 }
 
+// ---- LockedSignals ----
 impl Default for LockedSignals {
     fn default() -> Self {
         Self { arrived: Arc::new(Notify::new()), ringing: watch::Sender::new(false), decline: Arc::new(Notify::new()) }
     }
 }
 
-/// While locked: takes direct deliveries and mailbox envelopes into the locked inbox, and rings
-/// for calls from contacts allowed to call.
 pub struct LockedService<T: Transport> {
     transport: Arc<T>,
     state: Mutex<LockedState>,
@@ -314,9 +259,8 @@ pub struct LockedService<T: Transport> {
     rings: Mutex<(usize, HashSet<[u8; 16]>)>,
 }
 
+// ---- LockedService ----
 impl<T: Transport> LockedService<T> {
-    /// A service over a transport already serving this device's address.
-    /// `signals` is how the app hears what happens.
     pub fn new(transport: T, state: LockedState, dir: &Path, key: &[u8; 32], signals: LockedSignals) -> Arc<Self> {
         Arc::new(Self {
             transport: Arc::new(transport),
@@ -329,12 +273,10 @@ impl<T: Transport> LockedService<T> {
         })
     }
 
-    /// The transport, to shut it down.
     pub fn transport(&self) -> &T {
         &self.transport
     }
 
-    /// Starts taking deliveries, on the current Tokio runtime.
     pub fn start(self: &Arc<Self>) {
         let service = Arc::clone(self);
         tokio::spawn(async move { service.accept_loop().await });
@@ -345,13 +287,19 @@ impl<T: Transport> LockedService<T> {
         }
     }
 
-    /// Stops it.
     pub fn shutdown(&self) {
-        self.stop.send_replace(true);
+        {
+            let _held = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            self.stop.send_replace(true);
+        }
         self.signals.ringing.send_replace(false);
     }
 
-    /// When each relay was last caught up with, for the engine to carry on from.
+    fn keep(&self, deliver: &proto::Deliver) -> bool {
+        let _held = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        !*self.stop.borrow() && self.inbox.push(deliver)
+    }
+
     pub fn caught_up(&self) -> HashMap<String, u64> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner).caught_up.clone()
     }
@@ -383,17 +331,15 @@ impl<T: Transport> LockedService<T> {
             };
             let reply = match Frame::decode(bytes.as_slice()).ok().and_then(|f| f.kind) {
                 Some(frame::Kind::Deliver(deliver)) => {
-                    // Nothing can be checked while locked but that it claims a sender at all.
-                    let status =
-                        if OnionAddress::from_public_key_bytes(&deliver.sender).is_ok() && self.inbox.push(&deliver) {
-                            self.signals.arrived.notify_one();
-                            AckStatus::Stored
-                        } else {
-                            AckStatus::Unknown
-                        };
+                    let status = if OnionAddress::from_public_key_bytes(&deliver.sender).is_ok() && self.keep(&deliver)
+                    {
+                        self.signals.arrived.notify_one();
+                        AckStatus::Stored
+                    } else {
+                        AckStatus::Unknown
+                    };
                     frame::Kind::Ack(proto::Ack { status: status as i32 })
                 }
-                // Files wait until unlocked: "ask again later".
                 Some(frame::Kind::BlobOffer(_)) => {
                     frame::Kind::BlobWant(proto::BlobWant { answer: proto::BlobAnswer::Unknown as i32, offset: 0 })
                 }
@@ -401,7 +347,6 @@ impl<T: Transport> LockedService<T> {
                     self.ring(stream, &ring.token).await;
                     return;
                 }
-                // A new session, a call offer: not while locked.
                 _ => return,
             };
             let encoded = Frame { kind: Some(reply) }.encode_to_vec();
@@ -411,7 +356,6 @@ impl<T: Transport> LockedService<T> {
         }
     }
 
-    /// Listens on one relay for mailbox envelopes, reconnecting when it goes away.
     async fn listen(self: Arc<Self>, relay: RelayUrl) {
         let mut stop = self.stop.subscribe();
         let mut pause = RECONNECT_FIRST;
@@ -445,7 +389,6 @@ impl<T: Transport> LockedService<T> {
             (keys, tags, since)
         };
         if tags.is_empty() {
-            // Nothing to listen for: wait for the week to change.
             tokio::time::sleep(Duration::from_secs(60 * 60)).await;
             return true;
         }
@@ -474,8 +417,6 @@ impl<T: Transport> LockedService<T> {
         }
     }
 
-    /// Rings for a call, if the token is good: until the caller lets go, the user turns it
-    /// down, or it has rung long enough.
     async fn ring(&self, mut stream: T::Stream, token: &[u8]) {
         let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_millis());
         let now = u64::try_from(now).unwrap_or(0);
@@ -504,7 +445,6 @@ impl<T: Transport> LockedService<T> {
             let declined = self.signals.decline.notified();
             tokio::pin!(declined);
             tokio::select! {
-                // The caller let go, or said anything at all.
                 _ = wire::read_frame(&mut stream) => {}
                 () = &mut declined => {
                     let _ = tokio::time::timeout(IDLE_TIMEOUT, wire::write_frame(&mut stream, &answer(true))).await;
@@ -525,6 +465,9 @@ impl<T: Transport> LockedService<T> {
 
     fn mark_caught_up(&self, relay: &RelayUrl) {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        if *self.stop.borrow() {
+            return;
+        }
         state.caught_up.insert(relay.as_str().to_owned(), now_secs());
         let _ = state.save(&self.dir, &self.inbox.key);
     }
@@ -535,7 +478,7 @@ impl<T: Transport> LockedService<T> {
         for (device, key) in candidates {
             let Some(plain) = nostr::open(key, tag, &event.content) else { continue };
             let Ok(deliver) = proto::Deliver::decode(plain.as_slice()) else { return };
-            if OnionAddress::from_public_key_bytes(&deliver.sender).ok() == Some(*device) && self.inbox.push(&deliver) {
+            if OnionAddress::from_public_key_bytes(&deliver.sender).ok() == Some(*device) && self.keep(&deliver) {
                 self.signals.arrived.notify_one();
             }
             return;
@@ -543,10 +486,8 @@ impl<T: Transport> LockedService<T> {
     }
 }
 
-/// For each bucket tag, the mailboxes in it: the device each is for, and its key then.
 type Keys = HashMap<String, Vec<(OnionAddress, Zeroizing<[u8; 32]>)>>;
 
-/// The tags to listen for and the keys for each, as the engine works them out.
 fn listening(state: &LockedState, now_secs: u64) -> (Keys, Vec<String>) {
     let mut keys: HashMap<String, Vec<_>> = HashMap::new();
     let mut tags = Vec::new();
@@ -591,6 +532,7 @@ fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     std::fs::rename(&tmp, path)
 }
 
+// ---- Tests ----
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::indexing_slicing)]
 mod tests {
@@ -638,7 +580,6 @@ mod tests {
                 certificate: vec![]
             }));
         }
-        // A torn write at the end is skipped, not fatal.
         std::fs::OpenOptions::new()
             .append(true)
             .open(dir.path().join(INBOX_FILE))
@@ -649,7 +590,6 @@ mod tests {
         assert_eq!(taken.len(), 3);
         assert_eq!(taken[2].ciphertext, vec![2; 100]);
         assert!(inbox.take().is_empty());
-        // Sealed: the ciphertext isn't in the file as it is.
         inbox.push(&proto::Deliver {
             sender: vec![1; 32],
             handshake: false,
@@ -658,7 +598,6 @@ mod tests {
         });
         let raw = std::fs::read(dir.path().join(INBOX_FILE)).unwrap();
         assert!(!raw.windows(7).any(|w| w == b"plainly"));
-        // Another device's key opens nothing.
         assert!(LockedInbox::new(dir.path(), &locked_key(&[2; 32])).take().is_empty());
     }
 }

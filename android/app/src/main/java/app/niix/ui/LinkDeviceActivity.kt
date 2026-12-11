@@ -20,13 +20,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.niix_ffi.Standing
 
-/**
- * Shown on a new device that's joining an existing account: a QR code for one of the account's
- * devices to scan. The code holds this device's address and a one-time secret; whoever scans it
- * sends the account over Tor, sealed with that secret.
- */
 class LinkDeviceActivity : SecureActivity() {
-
+    // ---- Lifecycle ----
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_link_device)
@@ -39,7 +34,6 @@ class LinkDeviceActivity : SecureActivity() {
         showInvite()
         val core = app.niix ?: return
         lifecycleScope.launch {
-            // Linked once this device stands as one of the account's devices.
             while (isActive) {
                 val standing = withContext(Dispatchers.IO) { runCatching { core.standing() }.getOrNull() }
                 if (standing == Standing.LINKED) {
@@ -56,7 +50,6 @@ class LinkDeviceActivity : SecureActivity() {
         }
     }
 
-    /** Backing out means using this device on its own: it becomes an account of its own. */
     private fun leave() {
         setBackedOut(this, true)
         withCore({ it.stopWaiting(getString(R.string.default_username)) }) {
@@ -65,7 +58,6 @@ class LinkDeviceActivity : SecureActivity() {
         }
     }
 
-    /** The invite needs this device's address, which only exists once Tor is up. */
     private fun showInvite() {
         val core = app.niix ?: return
         lifecycleScope.launch {
@@ -88,10 +80,10 @@ class LinkDeviceActivity : SecureActivity() {
         }
     }
 
+    // ---- Constants ----
     companion object {
         private const val KEY_BACKED_OUT = "link_backed_out"
 
-        /** Whether the person backed out of linking, so the main screen stops bringing it back. */
         fun backedOut(context: Context): Boolean = context.niixApp.uiPrefs.getBoolean(KEY_BACKED_OUT, false)
 
         fun setBackedOut(context: Context, value: Boolean) {

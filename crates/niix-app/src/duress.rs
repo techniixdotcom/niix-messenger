@@ -1,13 +1,3 @@
-//! The duress passcode.
-//!
-//! A second passcode that, entered instead of the real one, erases everything and opens a new
-//! account under a name chosen beforehand, protected by that same passcode: to whoever forced
-//! it, NiiX simply opened. The file for it always exists, holding a random passcode when none
-//! is set, so its presence says nothing. It is the vault format (the passcode stretched with
-//! Argon2id and bound to the device secret), followed by the decoy name sealed with a key from
-//! that vault. Wrong passcodes are slowed down before the duress passcode is checked, so it is
-//! no way around the wait.
-
 use std::path::Path;
 
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
@@ -17,7 +7,6 @@ use zeroize::Zeroizing;
 
 use crate::AppError;
 
-/// The file, in the data directory.
 pub const DURESS_FILE: &str = "duress";
 const MAGIC: &[u8; 4] = b"NXD1";
 const NAME_LABEL: &str = "duress-name";
@@ -45,7 +34,6 @@ fn seal_name(
     Ok(out)
 }
 
-/// Sets the duress passcode and the decoy account's name.
 pub fn set(
     dir: &Path,
     passcode: &str,
@@ -58,7 +46,6 @@ pub fn set(
     Ok(crate::write_private(&dir.join(DURESS_FILE), &bytes)?)
 }
 
-/// Writes a file that no passcode anyone knows opens: no duress passcode, and nothing to say so.
 pub fn clear(dir: &Path, device_secret: &[u8; DEVICE_SECRET_LEN], kdf: KdfParams) -> Result<(), AppError> {
     let random: [u8; 24] = niix_core::random::array().map_err(|_| AppError::Damaged("randomness".into()))?;
     let passcode = Zeroizing::new(data_encoding::BASE32_NOPAD.encode(&random));
@@ -66,7 +53,6 @@ pub fn clear(dir: &Path, device_secret: &[u8; DEVICE_SECRET_LEN], kdf: KdfParams
     set(dir, &passcode, &name, device_secret, kdf)
 }
 
-/// The decoy name, if `entered` is the duress passcode.
 pub fn check(dir: &Path, entered: &str, device_secret: &[u8; DEVICE_SECRET_LEN]) -> Option<String> {
     let bytes = std::fs::read(dir.join(DURESS_FILE)).ok()?;
     let rest = bytes.strip_prefix(MAGIC.as_slice())?;

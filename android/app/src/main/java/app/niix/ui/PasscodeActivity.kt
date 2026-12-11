@@ -5,7 +5,6 @@ import android.os.Bundle
 import android.widget.Button
 import android.widget.GridLayout
 import android.widget.TextView
-import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import app.niix.ConnectionService
@@ -19,21 +18,18 @@ import uniffi.niix_ffi.NiixException
 import uniffi.niix_ffi.Stage
 
 class PasscodeActivity : AppCompatActivity() {
-
     private val entered = StringBuilder()
     private lateinit var display: TextView
     private lateinit var console: ConsoleLog
     private lateinit var keys: List<Button>
 
-    // One attempt at a time. Each costs a 64 MB Argon2 run, and a second tap while the first is
-    // still working would double the memory and race it for the database.
     private var unlocking = false
 
+    // ---- Lifecycle ----
     override fun onCreate(savedInstanceState: Bundle?) {
         useNiixTheme()
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_passcode)
-        // The passcode screen is exactly what shouldn't be capturable.
         applyScreenshotPolicy()
         display = findViewById(R.id.passcode_display)
         console = ConsoleLog(findViewById(R.id.passcode_console))
@@ -47,8 +43,6 @@ class PasscodeActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         applyScreenshotPolicy()
-        // Coming back while an attempt is still running (the screen went off, say). Locking now
-        // would close the database under it.
         if (unlocking) return
         TempFiles.purge(this)
         val app = niixApp
@@ -62,7 +56,6 @@ class PasscodeActivity : AppCompatActivity() {
         }
 
         when (runCatching { core.stage() }.getOrDefault(Stage.LOCKED_WITH_PASSCODE)) {
-            // No account yet, or the inactivity wipe erased it when the core started.
             Stage.NEW -> {
                 startActivity(Intent(this, OnboardingActivity::class.java))
                 finish()
@@ -72,8 +65,6 @@ class PasscodeActivity : AppCompatActivity() {
                     app.lock.reset()
                     goHome()
                 } else {
-                    // Anyone arriving here with the app open is asked again: the lock screen
-                    // always locks.
                     app.lockNow()
                     showPad()
                 }
@@ -129,7 +120,7 @@ class PasscodeActivity : AppCompatActivity() {
         val core = niixApp.niix ?: return
         val raw = entered.toString()
         if (raw.length < MIN_UNLOCK_LENGTH) {
-            Toast.makeText(this, getString(R.string.passcode_too_short), Toast.LENGTH_SHORT).show()
+            toast(R.string.passcode_too_short)
             return
         }
         setUnlocking(true)
@@ -163,7 +154,6 @@ class PasscodeActivity : AppCompatActivity() {
             getString(R.string.duration_minutes, (totalSeconds + 59) / 60)
         }
 
-    /** Unlocked: on to the conversations, or to onboarding if the inactivity wipe just ran. */
     private fun opened() {
         val app = niixApp
         val core = app.niix ?: return

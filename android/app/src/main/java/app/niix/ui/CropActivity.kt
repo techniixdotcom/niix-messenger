@@ -19,14 +19,13 @@ import java.io.File
 import java.io.FileOutputStream
 
 class CropActivity : AppCompatActivity() {
-
     private var cropView: CropImageView? = null
 
+    // ---- Lifecycle ----
     override fun onCreate(savedInstanceState: Bundle?) {
         useNiixTheme()
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_crop)
-        // Shows the whole image being cropped.
         applyScreenshotPolicy()
         findViewById<MaterialToolbar>(R.id.toolbar).setNavigationOnClickListener {
             setResult(RESULT_CANCELED)
@@ -64,8 +63,6 @@ class CropActivity : AppCompatActivity() {
             FileOutputStream(file).use { out -> cropped.compress(Bitmap.CompressFormat.JPEG, 85, out) }
         }.isSuccess
         if (!saved) {
-            // A failed compress may still have written part of the image. Delete it now instead of
-            // leaving plaintext in cache until the next lock.
             runCatching { file.delete() }
             Toast.makeText(this, getString(R.string.crop_load_failed), Toast.LENGTH_SHORT).show()
             return
@@ -115,6 +112,7 @@ class CropActivity : AppCompatActivity() {
         return Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true)
     }
 
+    // ---- Constants ----
     companion object {
         const val EXTRA_SOURCE_URI = "source_uri"
         const val EXTRA_RESULT_PATH = "result_path"

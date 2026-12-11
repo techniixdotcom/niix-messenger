@@ -1,7 +1,3 @@
-//! What can be done with a chat or a contact: calling, renaming, the safety number, the
-//! disappearing-message timer, muting, blocking and deleting. One place for it, so the chat's
-//! menu and a right-click in the chat list offer the same things and do them the same way.
-
 use std::rc::Rc;
 
 use adw::prelude::*;
@@ -16,7 +12,6 @@ use niix_app::i18n::{tr, trf};
 use crate::res::{s, sf};
 use crate::ui::{confirm, toast};
 
-/// Where calls stand with a contact.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum CallAvailability {
     Ready,
@@ -26,7 +21,6 @@ pub enum CallAvailability {
     Unavailable,
 }
 
-/// Calls are only between two verified contacts who have both allowed them.
 pub fn call_availability(contact: Option<&Contact>) -> CallAvailability {
     match contact {
         None => CallAvailability::Unavailable,
@@ -38,13 +32,13 @@ pub fn call_availability(contact: Option<&Contact>) -> CallAvailability {
     }
 }
 
-/// What the choices depend on, read fresh before they're offered.
 #[derive(Clone)]
 pub struct State {
     pub chat: Chat,
     pub calls: CallAvailability,
 }
 
+// ---- State ----
 impl State {
     pub fn group(&self) -> bool {
         self.chat.is_group()
@@ -63,14 +57,12 @@ impl State {
     }
 }
 
-/// One of the choices.
 pub struct Item {
     pub label: String,
     pub destructive: bool,
     pub run: Box<dyn Fn()>,
 }
 
-/// The actions for one chat.
 pub struct ConversationActions {
     engine: NiixEngine,
     conversation: Id,
@@ -79,6 +71,7 @@ pub struct ConversationActions {
     on_gone: Rc<dyn Fn()>,
 }
 
+// ---- ConversationActions ----
 impl ConversationActions {
     pub fn new(
         engine: NiixEngine,
@@ -90,7 +83,6 @@ impl ConversationActions {
         Rc::new(Self { engine, conversation, parent: parent.clone().upcast(), on_changed, on_gone })
     }
 
-    /// None if the chat no longer exists or the database has been locked.
     pub fn load(&self) -> Option<State> {
         let chat = self.engine.chats().ok()?.into_iter().find(|c| c.conversation == self.conversation)?;
         let calls =
@@ -98,7 +90,6 @@ impl ConversationActions {
         Some(State { chat, calls })
     }
 
-    /// The choices for `state`, in the order the chat's menu has them.
     pub fn items(self: &Rc<Self>, state: &State) -> Vec<Item> {
         let mut items = Vec::new();
         let mut add = |label: String, destructive: bool, run: fn(&Rc<Self>, &State)| {
@@ -133,7 +124,6 @@ impl ConversationActions {
         items
     }
 
-    /// Deletes every message in the chat here; everyone else keeps theirs.
     pub fn clear_messages(self: &Rc<Self>, _state: &State) {
         let me = Rc::clone(self);
         glib::spawn_future_local(async move {
@@ -155,7 +145,6 @@ impl ConversationActions {
         });
     }
 
-    /// Leaves the group; its chat stays.
     pub fn leave_group(self: &Rc<Self>, _state: &State) {
         let me = Rc::clone(self);
         glib::spawn_future_local(async move {
@@ -172,7 +161,6 @@ impl ConversationActions {
         });
     }
 
-    /// Deletes the contact with their chat. If they write again, they are someone new.
     pub fn delete_contact(self: &Rc<Self>, state: &State) {
         let Some(contact) = state.chat.contact.clone() else { return };
         let me = Rc::clone(self);
@@ -195,7 +183,6 @@ impl ConversationActions {
         });
     }
 
-    /// Erases a contact's devices, after asking: for when theirs has been taken.
     pub fn wipe_them(self: &Rc<Self>, state: &State) {
         let Some(contact) = state.chat.contact.clone() else { return };
         let me = Rc::clone(self);
@@ -211,7 +198,6 @@ impl ConversationActions {
             {
                 return;
             }
-            // "Sent", not "wiped": nothing comes back, so anything stronger would be a guess.
             match me.engine.wipe_contact(contact.id) {
                 Ok(()) => toast(&s("remote_wipe_sent")),
                 Err(problem) => toast(&problem.describe()),
@@ -219,8 +205,6 @@ impl ConversationActions {
         });
     }
 
-    /// The contact's page: picture, name, address, verified or not, and everything that can be
-    /// done with them.
     pub fn contact_info(self: &Rc<Self>) {
         let Some(state) = self.load() else { return };
         let Some(contact) = state.chat.contact.clone() else { return };
@@ -430,12 +414,9 @@ impl ConversationActions {
         });
     }
 
-    /// Calls if this side allows it, otherwise says what's missing and offers to allow it.
     pub fn place_call(self: &Rc<Self>, state: &State) {
         let fresh = self.load().map_or(CallAvailability::Unavailable, |s| s.calls);
         match fresh {
-            // Waiting only means their "I allow calls" hasn't reached this device, which over
-            // Tor can lag. Their device decides, and refuses before ringing if they haven't.
             CallAvailability::Ready | CallAvailability::WaitingForThem => {
                 if let Err(problem) = self.engine.start_call(self.conversation)
                     && self.engine.calls().is_empty()

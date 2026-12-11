@@ -103,7 +103,9 @@ There is no server. A device that has something for another connects to its onio
 on that one connection:
 
 1. If it has no session yet, asks for the other's *pre-key bundle* and starts one (PQXDH). The
-   bundle carries the account certificate, so it can only be the bundle of that address.
+   bundle carries the account certificate, so it can only be the bundle of that address. A
+   device makes new pre-keys every 7 days and deletes the old ones 30 days later, so a first
+   message that was recorded can't be opened with keys taken from the device afterwards.
 2. Sends each waiting item as a *delivery*: its own address, the ciphertext, and with a first
    message its certificate.
 3. Gets an answer per delivery: **stored** (done), **reset** (start a fresh session and send
@@ -160,6 +162,13 @@ A file is encrypted once, with a key of its own (XChaCha20-Poly1305 over 64 KiB 
 chunk's nonce carrying its number and whether it is the last). That ciphertext is what the
 sender keeps, what travels, and what the receiver keeps: no attachment is on disk in the clear
 on either device, and nothing is encrypted twice.
+
+**Photos and videos say nothing extra.** Before a picture or a video is encrypted, what it
+carries besides the picture is removed (`scrub`): the place, the camera and the dates in a
+JPEG's EXIF, XMP and comments (only which way up it is stays), a PNG's text and time chunks, a
+WebP's EXIF and XMP, and in MP4, MOV and HEIF files the notes, the place, the dates and the
+EXIF item, blanked in place so the file still plays. It goes out named `image.jpg` or
+`video.mp4`, not under the name the camera gave it. Other files are sent as they are.
 
 The message that carries a file holds its name, type, size, key and the SHA-256 of its
 ciphertext, and travels like any message, inside the Signal session. The ciphertext follows on
@@ -321,7 +330,8 @@ contact and less than a minute old, and if it isn't already in a call (then it a
 elsewhere and stop ringing.
 
 **Encryption.** Each direction gets its own key from the secret (HKDF-SHA-256, the call id as
-salt). Every signal (ringing, answer, sound, ping, hang-up) is encrypted on its own with
+salt), and each connection its own again, from 16 random bytes the caller puts in that
+connection's offer, so two devices ringing at once never share a key. Every signal (ringing, answer, sound, ping, hang-up) is encrypted on its own with
 XChaCha20-Poly1305, numbered in order, so nothing can be replayed, dropped, reordered or
 forged without the call ending. The secret exists only in memory, for the length of the call.
 
@@ -412,6 +422,10 @@ counts as no time having passed.
 **Duress passcode.** A second passcode that, entered instead of the real one, erases everything
 and opens a new account under a chosen name, protected by that passcode. Its file always
 exists, holding a random passcode when none is set, so its presence says nothing.
+
+**What a wipe does.** The key files are overwritten with random bytes before they are deleted,
+and on Android the device key in the hardware keystore is destroyed and a new one made, so
+what was wrapped with the old one can't be opened even if a deleted file is recovered.
 
 **Remote wipe.** The user can let chosen contacts erase this device; they are told with a
 `WipeNomination` and can then send a `Wipe`, honoured only from them, over the Signal session.

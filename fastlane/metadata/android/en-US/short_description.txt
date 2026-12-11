@@ -1,0 +1,1 @@
+Private messenger over Tor: no servers, no phone number, Signal encryption

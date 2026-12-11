@@ -1,7 +1,5 @@
 package app.niix.ui
 
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.os.Bundle
 import android.widget.ImageView
 import android.widget.TextView
@@ -17,9 +15,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class MyCodeActivity : SecureActivity() {
-
     private var shareCode: String = ""
 
+    // ---- Lifecycle ----
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_my_code)
@@ -28,11 +26,6 @@ class MyCodeActivity : SecureActivity() {
         load()
     }
 
-    /**
-     * Loads the share code, trying again until it can be read. People open this screen precisely
-     * to share their code, so it keeps trying instead of showing a blank QR code. Tied to
-     * lifecycleScope, so it stops when the screen goes away.
-     */
     private fun load() {
         val core = app.niix ?: return
         lifecycleScope.launch {
@@ -60,8 +53,7 @@ class MyCodeActivity : SecureActivity() {
             toast(getString(R.string.share_code_pending))
             return
         }
-        getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("niix", shareCode))
-        toast(getString(R.string.toast_copied))
+        copyText(shareCode, R.string.toast_copied)
     }
 
     private data class Data(val username: String, val fingerprint: String, val shareCode: String)

@@ -1,5 +1,3 @@
-//! Choosing the square of a picture that becomes a profile or group picture.
-
 use std::cell::Cell;
 use std::path::Path;
 use std::rc::Rc;
@@ -9,14 +7,10 @@ use gtk::gdk_pixbuf::InterpType;
 use gtk::{gdk, glib};
 use niix_app::i18n::tr;
 
-/// The longest side of the picture while choosing, in pixels.
 const PREVIEW_SIDE: i32 = 720;
-/// The smallest square, as a share of the picture's shorter side.
 const SMALLEST: f64 = 0.2;
-/// The area the picture is shown in.
 const AREA: i32 = 360;
 
-/// Where the square is, in the picture's own pixels: its middle and its side.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Square {
     x: f64,
@@ -24,13 +18,12 @@ struct Square {
     side: f64,
 }
 
+// ---- Square ----
 impl Square {
-    /// The largest square in the middle of a picture `width` by `height`.
     fn middle(width: f64, height: f64) -> Self {
         Self { x: width / 2.0, y: height / 2.0, side: width.min(height) }
     }
 
-    /// Keeps the square inside a picture `width` by `height`, and no smaller than [`SMALLEST`].
     fn kept_in(self, width: f64, height: f64) -> Self {
         let largest = width.min(height);
         let side = self.side.clamp(largest * SMALLEST, largest);
@@ -38,7 +31,6 @@ impl Square {
         Self { x: self.x.clamp(half, width - half), y: self.y.clamp(half, height - half), side }
     }
 
-    /// The square as whole pixels: left, top and side, all inside the picture.
     fn pixels(self, width: i32, height: i32) -> (i32, i32, i32) {
         let side = (self.side.round() as i32).clamp(1, width.min(height).max(1));
         let left = ((self.x - self.side / 2.0).round() as i32).clamp(0, width.saturating_sub(side));
@@ -47,14 +39,11 @@ impl Square {
     }
 }
 
-/// How the picture sits in an area `area_width` by `area_height`: its scale and offset.
 fn fit(width: f64, height: f64, area_width: f64, area_height: f64) -> (f64, f64, f64) {
     let scale = (area_width / width).min(area_height / height);
     (scale, (area_width - width * scale) / 2.0, (area_height - height * scale) / 2.0)
 }
 
-/// Shows the picture at `path` with a square to move and resize, and passes the chosen square,
-/// encoded to send, to `done`. False if the picture can't be read.
 pub fn adjust(parent: Option<&impl IsA<gtk::Widget>>, path: &Path, done: impl Fn(Vec<u8>) + 'static) -> bool {
     let Some(full) = crate::util::load_picture(path) else { return false };
     let (width, height) = (f64::from(full.width()), f64::from(full.height()));
@@ -86,7 +75,6 @@ pub fn adjust(parent: Option<&impl IsA<gtk::Widget>>, path: &Path, done: impl Fn
             cr.restore().ok();
             let chosen = square.get();
             let (cx, cy, r) = (left + chosen.x * scale, top + chosen.y * scale, chosen.side * scale / 2.0);
-            // Shades what is left out; the circle is what contacts see.
             cr.set_fill_rule(gtk::cairo::FillRule::EvenOdd);
             cr.rectangle(left, top, width * scale, height * scale);
             cr.arc(cx, cy, r, 0.0, std::f64::consts::TAU);
@@ -180,6 +168,7 @@ pub fn adjust(parent: Option<&impl IsA<gtk::Widget>>, path: &Path, done: impl Fn
     true
 }
 
+// ---- Tests ----
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::float_cmp)]
 mod tests {

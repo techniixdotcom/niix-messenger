@@ -1,27 +1,3 @@
-//! Ringing a locked device.
-//!
-//! While NiiX is locked its database, and with it the Signal sessions, is closed: a call offer
-//! that arrives can't be read. So that a call can ring anyway, each device that allows calls with
-//! a contact gives that contact's devices a *ring key* inside the Signal session
-//! ([`crate::proto::CallPermission`]):
-//!
-//! ```text
-//! ring key = HMAC-SHA256(this device's ring root, the contact's account address)
-//! ```
-//!
-//! The ring root is 32 random bytes kept in the database; the ring keys of the contacts allowed
-//! to call are also kept, without names or addresses, in the locked state (see
-//! [`crate::locked`]). A caller sends a locked device a token:
-//!
-//! ```text
-//! sent at (8, big-endian ms) ‖ nonce (16) ‖ HMAC-SHA256(ring key, "niix-ring-v1" ‖ device address ‖ sent at ‖ nonce)
-//! ```
-//!
-//! A locked device rings if the time is within two minutes of its own, the nonce is new, and the
-//! MAC matches one of its keys. It shows only that a call is coming in. A stolen ring key can make
-//! that one device ring while its owner allows calls from the contact it was given to, and
-//! nothing else: it opens nothing, and the call itself still needs the Signal session.
-
 use hmac::{Hmac, KeyInit, Mac};
 use sha2::Sha256;
 use subtle::ConstantTimeEq;
@@ -32,9 +8,7 @@ use crate::random;
 
 const LABEL: &[u8] = b"niix-ring-v1";
 const KEY_LABEL: &[u8] = b"niix-ring-key-v1";
-/// The length of a token.
 pub const TOKEN_LEN: usize = 8 + 16 + 32;
-/// How far a token's time may be from the receiver's clock.
 pub const MAX_SKEW_MS: u64 = 2 * 60 * 1000;
 
 type HmacSha256 = Hmac<Sha256>;
@@ -43,7 +17,6 @@ fn mac(key: &[u8]) -> Option<HmacSha256> {
     <HmacSha256 as KeyInit>::new_from_slice(key).ok()
 }
 
-/// The key a device with ring root `root` gives the contact at `caller`.
 pub fn ring_key(root: &[u8; 32], caller: &OnionAddress) -> Zeroizing<[u8; 32]> {
     let mut out = Zeroizing::new([0u8; 32]);
     if let Some(mut m) = mac(root) {
@@ -63,7 +36,6 @@ fn tag(key: &[u8; 32], device: &OnionAddress, sent_at: &[u8], nonce: &[u8]) -> O
     m.finalize().into_bytes().as_slice().try_into().ok()
 }
 
-/// A token ringing `device` with `key`, made at `now_ms`.
 pub fn token(key: &[u8; 32], device: &OnionAddress, now_ms: u64) -> Option<Vec<u8>> {
     let nonce: [u8; 16] = random::array().ok()?;
     let sent_at = now_ms.to_be_bytes();
@@ -75,8 +47,6 @@ pub fn token(key: &[u8; 32], device: &OnionAddress, now_ms: u64) -> Option<Vec<u
     Some(out)
 }
 
-/// Checks a token for `device` against `keys` at `now_ms`. Returns its nonce, for the caller to
-/// refuse it if seen before.
 pub fn check(keys: &[Zeroizing<[u8; 32]>], device: &OnionAddress, token: &[u8], now_ms: u64) -> Option<[u8; 16]> {
     if token.len() != TOKEN_LEN {
         return None;
@@ -96,6 +66,7 @@ pub fn check(keys: &[Zeroizing<[u8; 32]>], device: &OnionAddress, token: &[u8], 
     matched.then(|| nonce.try_into().ok()).flatten()
 }
 
+// ---- Tests ----
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::indexing_slicing)]
 mod tests {

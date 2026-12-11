@@ -24,7 +24,6 @@
         <item name="android:textStyle">bold</item>
     </style>
 
-    <!-- In the theme colour, to match the GROUPS and CONTACTS headers on the home screen. -->
     <style name="NiixConsole">
         <item name="android:layout_width">match_parent</item>
         <item name="android:layout_height">wrap_content</item>
@@ -57,7 +56,6 @@
         <item name="cardBackgroundColor">?attr/niixSurface</item>
         <item name="cardCornerRadius">16dp</item>
         <item name="cardElevation">0dp</item>
-        <!-- Glass with a thin edge in the theme colour, as on niixa.org. -->
         <item name="strokeWidth">1dp</item>
         <item name="strokeColor">?attr/niixEdge</item>
     </style>
@@ -76,14 +74,9 @@
         <item name="android:textColor">?attr/niixOnSurfaceMuted</item>
         <item name="android:textSize">13sp</item>
         <item name="android:layout_marginTop">3dp</item>
-        <!-- These often wrap to two or three lines, and 13sp monospace needs a little extra leading
-             to stay readable. -->
         <item name="android:lineSpacingMultiplier">1.15</item>
     </style>
 
-    <!-- The NiiX wordmark, styled like the niixa logo: heavy JetBrains Mono with a glow in the
-         theme colour, and the subtitle in that colour. The font is bundled under the SIL Open Font License; see
-         res/font/jetbrains_mono.xml. Both screens use these styles, so they cannot drift apart. -->
     <style name="NiixWordmark">
         <item name="android:fontFamily">@font/jetbrains_mono</item>
         <item name="android:textFontWeight">800</item>

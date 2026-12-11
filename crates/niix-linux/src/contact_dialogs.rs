@@ -1,6 +1,3 @@
-//! Starting a conversation (adding a contact by code, or making a group), this account's own
-//! code, and a group's members.
-
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -16,9 +13,8 @@ use niix_app::messages::Describe;
 use niix_app::i18n::tr;
 
 use crate::res::{s, sf};
-use crate::ui::{confirm, margins, toast, vbox, wrapping_label};
+use crate::ui::{confirm, margins, toast, toast_failed, vbox, wrapping_label};
 
-/// A dialog with a header bar and scrolling content, the shape most of these share.
 struct Frame {
     dialog: adw::Dialog,
     header: adw::HeaderBar,
@@ -48,9 +44,6 @@ fn window_of(widget: &impl IsA<gtk::Widget>) -> Option<gtk::Window> {
     widget.root().and_then(|r| r.downcast::<gtk::Window>().ok())
 }
 
-/// Starting a conversation: adding a contact from their code (pasted, or read from a picture of
-/// their QR code), or making a group from existing contacts. A device link code pasted here is
-/// recognised and offered as linking instead.
 pub fn new_chat(parent: &impl IsA<gtk::Widget>, engine: &NiixEngine, on_open: impl Fn(Id) + 'static) {
     let on_open: Rc<dyn Fn(Id)> = Rc::new(on_open);
     let f = frame(&s("new_message_title"), 520, 640);
@@ -59,7 +52,6 @@ pub fn new_chat(parent: &impl IsA<gtk::Widget>, engine: &NiixEngine, on_open: im
     f.header.set_title_widget(Some(&switcher));
     let busy = Rc::new(Cell::new(false));
 
-    // Adding by code.
     let page = adw::PreferencesPage::new();
     let group = adw::PreferencesGroup::new();
     group.set_description(Some(&s("add_contact_hint")));
@@ -147,13 +139,9 @@ pub fn new_chat(parent: &impl IsA<gtk::Widget>, engine: &NiixEngine, on_open: im
                 return;
             }
             let Ok(parsed) = ContactCode::parse(&code) else {
-                toast(&sf(
-                    "toast_failed",
-                    &[&niix_app::i18n::tr("That isn't a contact code. Check it and try again.")],
-                ));
+                toast_failed(&niix_app::i18n::tr("That isn't a contact code. Check it and try again."));
                 return;
             };
-            // Without a name, the start of their code tells them apart until renamed.
             let name = if name.is_empty() {
                 parsed.address.to_string().chars().filter(char::is_ascii_alphanumeric).take(8).collect()
             } else {
@@ -168,7 +156,7 @@ pub fn new_chat(parent: &impl IsA<gtk::Widget>, engine: &NiixEngine, on_open: im
                     dialog.close();
                     on_open(conversation);
                 }
-                Err(problem) => toast(&sf("toast_failed", &[&problem.describe()])),
+                Err(problem) => toast_failed(&problem.describe()),
             }
         })
     };
@@ -180,7 +168,6 @@ pub fn new_chat(parent: &impl IsA<gtk::Widget>, engine: &NiixEngine, on_open: im
     mine.connect_clicked(move |_| my_code(&dialog, &engine_mine));
     stack.add_titled_with_icon(&page, Some("code"), &s("tab_enter_code"), "contact-new-symbolic");
 
-    // Making a group.
     let page = adw::PreferencesPage::new();
     let name_group = adw::PreferencesGroup::new();
     let group_name = adw::EntryRow::builder().title(s("hint_group_name")).build();
@@ -237,7 +224,7 @@ pub fn new_chat(parent: &impl IsA<gtk::Widget>, engine: &NiixEngine, on_open: im
             Err(problem) => {
                 button.set_sensitive(true);
                 button.set_label(&s("action_create_group"));
-                toast(&sf("toast_failed", &[&problem.describe()]));
+                toast_failed(&problem.describe());
             }
         }
     });
@@ -246,7 +233,6 @@ pub fn new_chat(parent: &impl IsA<gtk::Widget>, engine: &NiixEngine, on_open: im
     f.dialog.present(Some(parent));
 }
 
-/// "New message": the contacts, searchable, to start writing to one; or adding someone new.
 pub fn contacts(parent: &impl IsA<gtk::Widget>, engine: &NiixEngine, on_open: impl Fn(Id) + 'static) {
     let on_open: Rc<dyn Fn(Id)> = Rc::new(on_open);
     let mut people: Vec<Contact> =
@@ -315,8 +301,6 @@ pub fn contacts(parent: &impl IsA<gtk::Widget>, engine: &NiixEngine, on_open: im
     f.dialog.present(Some(parent));
 }
 
-/// Hands this account to another device, after asking: linking gives the other device the
-/// account's key, so a code passed off as something harmless would give the account away.
 pub fn link_device(parent: &impl IsA<gtk::Widget>, engine: &NiixEngine, code: LinkCode, on_done: impl Fn() + 'static) {
     let parent: gtk::Widget = parent.clone().upcast();
     let engine = engine.clone();
@@ -337,20 +321,18 @@ pub fn link_device(parent: &impl IsA<gtk::Widget>, engine: &NiixEngine, code: Li
             Err(EngineError::Invalid("too many linked devices")) => {
                 toast(&sf("devices_too_many", &[&MAX_LINKED_DEVICES.saturating_add(1)]));
             }
-            Err(problem) => toast(&sf("toast_failed", &[&problem.describe()])),
+            Err(problem) => toast_failed(&problem.describe()),
         }
         on_done();
     });
 }
 
-/// This account's identity key as hex in groups of five, for comparing by eye.
 pub fn fingerprint(engine: &NiixEngine) -> String {
     let key = engine.contact_code().identity_key.serialize();
     let hex: String = key.iter().map(|b| format!("{b:02x}")).collect();
     hex.as_bytes().chunks(5).filter_map(|c| std::str::from_utf8(c).ok()).collect::<Vec<_>>().join(" ")
 }
 
-/// The code a contact needs to add this account, as a QR code and as text to copy.
 pub fn my_code(parent: &impl IsA<gtk::Widget>, engine: &NiixEngine) {
     let f = frame(&s("menu_my_code"), 440, 640);
     let column = vbox(14);
@@ -386,7 +368,6 @@ pub fn my_code(parent: &impl IsA<gtk::Widget>, engine: &NiixEngine) {
     f.dialog.present(Some(parent));
 }
 
-/// A group's members, and what an admin can do with them; leaving the group.
 pub fn group_info(parent: &impl IsA<gtk::Widget>, engine: &NiixEngine, conversation: Id, on_gone: Rc<dyn Fn()>) {
     let f = frame(&s("group_info_title"), 520, 640);
     let page = adw::PreferencesPage::new();
@@ -412,6 +393,7 @@ struct GroupInfo {
     on_gone: Rc<dyn Fn()>,
 }
 
+// ---- GroupInfo ----
 impl GroupInfo {
     fn reload(self: &Rc<Self>) {
         let Ok(details) = self.engine.group(self.conversation) else {
@@ -434,7 +416,7 @@ impl GroupInfo {
         name.connect_apply(move |row| {
             let Some(info) = weak.upgrade() else { return };
             if let Err(problem) = info.engine.rename_group(info.conversation, &row.text()) {
-                toast(&sf("toast_failed", &[&problem.describe()]));
+                toast_failed(&problem.describe());
             }
         });
         about.add(&name);
@@ -462,7 +444,7 @@ impl GroupInfo {
                 remove.connect_clicked(move |_| {
                     let Some(info) = weak.upgrade() else { return };
                     if let Err(problem) = info.engine.set_group_picture(info.conversation, None) {
-                        toast(&sf("toast_failed", &[&problem.describe()]));
+                        toast_failed(&problem.describe());
                     }
                     info.reload();
                 });
@@ -567,7 +549,7 @@ impl GroupInfo {
             let shown = crate::crop::adjust(Some(&info.dialog), &path, move |image| {
                 let Some(info) = target.upgrade() else { return };
                 if let Err(problem) = info.engine.set_group_picture(info.conversation, Some(&image)) {
-                    toast(&sf("toast_failed", &[&problem.describe()]));
+                    toast_failed(&problem.describe());
                 }
                 info.reload();
             });
@@ -601,7 +583,7 @@ impl GroupInfo {
                 }
                 button.set_sensitive(false);
                 if let Err(problem) = work(&info.engine, info.conversation) {
-                    toast(&sf("toast_failed", &[&problem.describe()]));
+                    toast_failed(&problem.describe());
                 }
                 info.reload();
             });
@@ -634,7 +616,7 @@ impl GroupInfo {
                     return;
                 }
                 if let Err(problem) = info.engine.add_group_members(info.conversation, &chosen) {
-                    toast(&sf("toast_failed", &[&problem.describe()]));
+                    toast_failed(&problem.describe());
                 }
                 info.reload();
             },
@@ -667,7 +649,6 @@ impl GroupInfo {
     }
 }
 
-/// A list of checkboxes and an OK button.
 fn picker(
     parent: &impl IsA<gtk::Widget>,
     title: &str,

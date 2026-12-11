@@ -1,52 +1,4 @@
 #!/usr/bin/env bash
-# BUILD.sh -- the one entry point for building, testing and publishing NiiX.
-#
-# Run it with no arguments for a menu, or give one of these:
-#
-#   ./BUILD.sh --setup              Install everything the other options need, and nothing else.
-#   ./BUILD.sh --release            Build the signed Android release APK (into dist/).
-#   ./BUILD.sh --publish            Build it and publish it to GitHub Releases: the source goes up
-#                                   first, then the release with the APK and its signed update
-#                                   notice, so installed apps find it.
-#   ./BUILD.sh --prerelease         The same, as a pre-release: only phones with "Include
-#                                   pre-releases" on are offered it.
-#   ./BUILD.sh --debug              Build a debug APK. No signing key needed.
-#   ./BUILD.sh --install            Install the newest built APK on the phone connected over USB.
-#   ./BUILD.sh --device-tests       Build the debug APK, install it on the phone, start it and
-#                                   watch it for 30 seconds.
-#   ./BUILD.sh --test               Formatting, lints and every test.
-#   ./BUILD.sh --run                Build and start the Linux app from source.
-#   ./BUILD.sh --play-bundle        Build the Google Play bundle (.aab, without the updater).
-#   ./BUILD.sh --push-source        Replace the source on GitHub with this folder, without a release.
-#   ./BUILD.sh --audit-zip          Pack the source for a reviewer (no keys, no build output).
-#   ./BUILD.sh --create-keys        Create the signing keys. Once, before the first signed build.
-#   ./BUILD.sh --show-keys          Show the signing keys' fingerprints and where they are kept.
-#   ./BUILD.sh --backup-keys[=DIR]  Copy all signing keys (~/.keys) to DIR/.keys and check the copy.
-#   ./BUILD.sh --flathub-manifest   Write the Flathub submission for the published version.
-#   ./BUILD.sh --clean              Delete all build output. The toolchain and the keys stay.
-#
-# --target chooses what --release, --publish and --prerelease work on:
-#
-#   --target=apk      The Android APK (the default).  --apk is short for this.
-#   --target=flatpak  The Linux Flatpak, in a signed repository and as a .flatpak bundle.
-#   --target=both     Both, with the same version, on one release.
-#
-# Everything needed is set up automatically. The JDK, the Android SDK and NDK, Rust and
-# cargo-ndk go into ~/.niix-toolchain (NIIX_TOOLCHAIN_DIR to change it), without root, and are
-# reused by every later run; downloads are checked against their published checksums. Libraries
-# the Linux app links to (GTK, libadwaita, GStreamer), protoc, cmake, flatpak and the GitHub CLI
-# come from your distribution: on Arch, Debian, Ubuntu, Fedora and openSUSE the script lists
-# what is missing and installs it with sudo once you say yes.
-#
-# Keys live outside the project, in ~/.keys (KEYS_HOME), shared with the other apps' build
-# scripts: the Android key all apps use in ~/.keys/android, NiiX's own in ~/.keys/niix-rs.
-# The settings below are remembered in ~/.config/niix-rs:
-#
-#   NIIX_REPO=owner/name   the GitHub repository to publish to (asked the first time)
-#   NIIX_NOTES="..."       the release's one-line notes (asked when publishing)
-#   NIIX_VERSION=1.2.3     the version to build (asked at every build; it must be higher than the
-#                          newest version on GitHub, and the next one after that is suggested)
-
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")"
@@ -76,8 +28,6 @@ else
   exec > >(tee "$LOG_FILE") 2>&1
 fi
 
-say() { printf '==> %s\n' "$*"; }
-warn() { printf 'warning: %s\n' "$*" >&2; }
 die() {
   printf 'error: %s\n' "$1" >&2
   shift || true
@@ -94,40 +44,41 @@ on_exit() {
 }
 trap on_exit EXIT
 
-# Questions go to the terminal itself: the log pipe could hold a prompt back.
-ask() {
-  local __ask_prompt="$1" __ask_var="$2" __ask_reply=""
-  if { true > /dev/tty; } 2>/dev/null; then
-    printf '%s' "$__ask_prompt" > /dev/tty
-    IFS= read -r __ask_reply < /dev/tty || __ask_reply=""
-  else
-    printf '%s' "$__ask_prompt"
-    IFS= read -r __ask_reply || __ask_reply=""
-  fi
-  printf -v "$__ask_var" '%s' "$__ask_reply"
+on_error() {
+  local status="$1" line="$2" command="$3"
+  [ "$BASHPID" = "$$" ] || return 0
+  printf 'error: BUILD.sh line %s stopped with exit %s at: %s\n' "$line" "$status" "$command" >&2
 }
+set -E
+trap 'on_error "$?" "$LINENO" "$BASH_COMMAND"' ERR
 
-# Yes unless the answer starts with n.
+KEYS_HOME="${KEYS_HOME:-$HOME/.keys}"
+if [ ! -f "$ROOT/scripts/android-keys.sh" ]; then
+  echo "error: scripts/android-keys.sh is missing. Unzip the whole project into an empty folder." >&2
+  exit 1
+fi
+# shellcheck source=scripts/android-keys.sh
+source "$ROOT/scripts/android-keys.sh"
+# shellcheck source=scripts/version.sh
+source "$ROOT/scripts/version.sh"
+
+say() { ak_say "$@"; }
+warn() { ak_warn "$@"; }
+ask() { ak_ask "$@"; }
+ask_no() { ak_yes "$@"; }
+
 ask_yes() {
   local answer
-  ask "$1 [Y/n] " answer
+  ak_ask "$1 [Y/n] " answer
   [[ ! "$answer" =~ ^[Nn] ]]
-}
-
-# A yes/no question whose answer is no unless "y" is typed.
-ask_no() {
-  local answer
-  ask "$1 [y/N] " answer
-  [[ "$answer" =~ ^[Yy] ]]
 }
 
 has_tty() {
   { true > /dev/tty; } 2>/dev/null
 }
 
-# Runs an interactive program on the terminal, outside the log.
 on_tty() {
-  if { true > /dev/tty; } 2>/dev/null; then
+  if has_tty; then
     "$@" < /dev/tty > /dev/tty 2>&1
   else
     "$@"
@@ -143,6 +94,62 @@ remember() {
   ( umask 077; printf '%s\n' "$2" > "$CONFIG_DIR/$1" )
 }
 
+default_repo() {
+  remembered repo || printf '%s' "$DEFAULT_REPO"
+}
+
+usage() {
+  cat <<'USAGE'
+NiiX build script. Run it with no arguments for a menu, or give one of these:
+
+  --setup              Install everything the other options need, and nothing else.
+  --release            Build the signed Android release APK (into dist/).
+  --publish            Build it, push the source to GitHub, then publish the release with
+                       the APK and its signed update notice.
+  --prerelease         The same, as a pre-release. Only phones with "Include pre-releases"
+                       on are told about it.
+  --debug              Build a debug APK. No signing key needed.
+  --set-version        Set the version for the next release, and nothing else.
+  --install            Install the newest built APK on the phone connected over USB.
+  --device-tests       Build the debug APK, install it on the phone, start it and watch it
+                       for 30 seconds.
+  --test               Formatting, lints and every test.
+  --run                Build and start the Linux app from source.
+  --play-bundle        Build the Google Play bundle (.aab).
+  --push-source        Push this folder's source to GitHub as a new commit, without a release.
+  --audit-zip          Pack the source for a reviewer (no keys, no build output).
+  --create-keys        Create the signing keys. Once, before the first signed build.
+  --show-keys          Show the signing keys' fingerprints and where they are kept.
+  --backup-keys[=DIR]  Copy all signing keys (~/.keys) to DIR/.keys and check the copy.
+  --flathub-manifest   Write the Flathub submission for the published version.
+  --clean              Delete all build output. The toolchain and the keys stay.
+
+What --release, --publish and --prerelease build:
+
+  --target=apk         The Android APK (the default). --apk for short.
+  --target=flatpak     The Linux Flatpak, as a signed repository and a .flatpak bundle.
+  --target=both        Both, with the same version, in one release.
+
+The version is asked first, before anything is set up or built, by --release, --publish,
+--prerelease, --debug, --play-bundle and --set-version. The newest release on GitHub is looked
+up and the suggestion is the one after it (0.1.3 on GitHub suggests 0.1.4), or this folder's
+version if that is higher already. A version that isn't higher than GitHub's is refused.
+
+  --version=X.Y.Z      Answer the version question in advance (also: --version X.Y.Z).
+
+The JDK, Android SDK and NDK, Rust and cargo-ndk are installed into ~/.niix-toolchain
+(NIIX_TOOLCHAIN_DIR), without root. System libraries, protoc, cmake, flatpak and the GitHub
+CLI come from your distribution; missing ones are listed and installed with sudo if you agree.
+
+Signing keys live in ~/.keys (KEYS_HOME): ~/.keys/android and ~/.keys/niix-rs.
+
+Environment:
+  NIIX_REPO=owner/name   GitHub repository to publish to (remembered in ~/.config/niix-rs)
+  NIIX_NOTES="..."       one-line release notes (asked when publishing)
+  NIIX_VERSION=1.2.3     the same as --version=1.2.3
+USAGE
+}
+
 # ---- What to do ---------------------------------------------------------------------------------
 
 MODE=""
@@ -150,88 +157,110 @@ TARGET=""
 PUBLISH=0
 PRERELEASE=0
 BACKUP_DIR="${NIIX_BACKUP_DIR:-}"
+VERSION_OVERRIDE="${NIIX_VERSION:-}"
+VERSION_FLAG=0
+VERSION=""
+REPO=""
+
+set_mode() {
+  [ -z "$MODE" ] || [ "$MODE" = "$1" ] || die "Pick one action at a time ($MODE and $1 were both given)."
+  MODE="$1"
+}
 
 show_menu() {
   local choice
   ask "$(printf '%s\n' \
     'What would you like to do?' \
-    '  1) Build a signed release APK' \
-    '  2) Build a signed release APK and publish it to GitHub Releases' \
-    '  3) Build a pre-release APK and publish it (offered only with "Include pre-releases" on)' \
-    '  4) Build a debug APK (no signing key needed)' \
-    '  5) Install the built APK on a connected phone' \
-    '  6) Run tests on a connected phone' \
-    '  7) Run the test suite' \
+    '  1) Build the signed release APK (asks for the version)' \
+    '  2) Build and publish the release APK to GitHub Releases (asks for the version)' \
+    '  3) Build and publish a pre-release APK (asks for the version; offered only with "Include pre-releases" on)' \
+    '  4) Build the debug APK (no signing key needed; asks for the version)' \
+    '  5) Install the built APK on a connected phone (shows the real error if it fails)' \
+    '  6) Run tests on a connected phone (installs the debug APK and watches it for 30 seconds)' \
+    '  7) Run the test suite (formatting, lints and every test)' \
     '  8) Build and start the Linux app' \
-    '  9) Build the Linux app (Flatpak)' \
-    ' 10) Build both: signed release APK and Linux Flatpak' \
-    ' 11) Build both and publish both to GitHub Releases (APK and Flatpak on one release)' \
-    ' 12) Build a Google Play bundle (.aab, no self-updater)' \
+    '  9) Build the Linux Flatpak (asks for the version)' \
+    ' 10) Build both, the release APK and the Linux Flatpak (asks for the version)' \
+    ' 11) Build both and publish them on one GitHub release (asks for the version)' \
+    ' 12) Build the Google Play bundle (.aab, no self-updater; asks for the version)' \
     ' 13) Push source to GitHub (no release)' \
-    ' 14) Package a source archive for a reviewer (no keys)' \
-    ' 15) Write the Flathub submission for the published version' \
-    ' 16) Create signing keys (once, before your first signed build)' \
-    ' 17) Show the signing keys' \
-    ' 18) Back up all signing keys (~/.keys)' \
-    ' 19) Delete all build output' \
-    ' 20) Set up everything needed, and nothing else' \
-    'Enter a number [1-20]: ')" choice
-  case "$choice" in
-    1) MODE=release; TARGET=apk ;;
-    2) MODE=release; TARGET=apk; PUBLISH=1 ;;
-    3) MODE=release; TARGET=apk; PUBLISH=1; PRERELEASE=1 ;;
-    4) MODE=debug ;;
-    5) MODE=install ;;
-    6) MODE=devicetests ;;
-    7) MODE="test" ;;
-    8) MODE=run ;;
-    9) MODE=release; TARGET=flatpak ;;
-    10) MODE=release; TARGET=both ;;
-    11) MODE=release; TARGET=both; PUBLISH=1 ;;
-    12) MODE=playbundle ;;
-    13) MODE=pushsource ;;
-    14) MODE=auditzip ;;
-    15) MODE=flathub ;;
-    16) MODE=createkeys ;;
-    17) MODE=showkeys ;;
-    18) MODE=backupkeys ;;
-    19) MODE=clean ;;
-    20) MODE=setup ;;
-    *) die "'$choice' isn't one of the options above." ;;
+    ' 14) Set the version for the next release' \
+    ' 15) Package a source archive for a reviewer (no keys)' \
+    ' 16) Write the Flathub submission for the published version' \
+    ' 17) Create signing keys (once, before your first signed build)' \
+    ' 18) Show the signing keys' \
+    ' 19) Back up all signing keys (~/.keys)' \
+    ' 20) Delete all build output' \
+    ' 21) Set up everything needed, and nothing else' \
+    'Enter a number [1-21]: ')" choice
+  apply_choice "$choice"
+}
+
+apply_choice() {
+  case "$1" in
+    1) set_mode release; TARGET=apk ;;
+    2) set_mode release; TARGET=apk; PUBLISH=1 ;;
+    3) set_mode release; TARGET=apk; PUBLISH=1; PRERELEASE=1 ;;
+    4) set_mode debug ;;
+    5) set_mode install ;;
+    6) set_mode devicetests ;;
+    7) set_mode "test" ;;
+    8) set_mode run ;;
+    9) set_mode release; TARGET=flatpak ;;
+    10) set_mode release; TARGET=both ;;
+    11) set_mode release; TARGET=both; PUBLISH=1 ;;
+    12) set_mode playbundle ;;
+    13) set_mode pushsource ;;
+    14) set_mode setversion ;;
+    15) set_mode auditzip ;;
+    16) set_mode flathub ;;
+    17) set_mode createkeys ;;
+    18) set_mode showkeys ;;
+    19) set_mode backupkeys ;;
+    20) set_mode clean ;;
+    21) set_mode setup ;;
+    *) die "'$1' isn't one of the options above." ;;
   esac
 }
 
 if [ $# -eq 0 ]; then
   show_menu
 else
-  for arg in "$@"; do
+  while [ $# -gt 0 ]; do
+    arg="$1"
+    shift
     case "$arg" in
-      --setup) MODE=setup ;;
-      --release) MODE=release ;;
-      --publish) MODE=release; PUBLISH=1 ;;
-      --prerelease) MODE=release; PUBLISH=1; PRERELEASE=1 ;;
-      --debug) MODE=debug ;;
-      --install) MODE=install ;;
-      --device-tests) MODE=devicetests ;;
-      --test) MODE="test" ;;
-      --run) MODE=run ;;
-      --play-bundle) MODE=playbundle ;;
-      --push-source) MODE=pushsource ;;
-      --audit-zip) MODE=auditzip ;;
-      --create-keys) MODE=createkeys ;;
-      --show-keys) MODE=showkeys ;;
-      --backup-keys) MODE=backupkeys ;;
-      --backup-keys=*) MODE=backupkeys; BACKUP_DIR="${arg#--backup-keys=}" ;;
-      --flathub-manifest) MODE=flathub ;;
-      --clean) MODE=clean ;;
+      --setup) set_mode setup ;;
+      --release) set_mode release ;;
+      --publish) set_mode release; PUBLISH=1 ;;
+      --prerelease) set_mode release; PUBLISH=1; PRERELEASE=1 ;;
+      --debug) set_mode debug ;;
+      --install) set_mode install ;;
+      --device-tests) set_mode devicetests ;;
+      --test) set_mode "test" ;;
+      --run) set_mode run ;;
+      --play-bundle) set_mode playbundle ;;
+      --push-source) set_mode pushsource ;;
+      --set-version) set_mode setversion ;;
+      --audit-zip) set_mode auditzip ;;
+      --create-keys) set_mode createkeys ;;
+      --show-keys) set_mode showkeys ;;
+      --backup-keys) set_mode backupkeys ;;
+      --backup-keys=*) set_mode backupkeys; BACKUP_DIR="${arg#--backup-keys=}" ;;
+      --flathub-manifest) set_mode flathub ;;
+      --clean) set_mode clean ;;
       --target=*) TARGET="${arg#--target=}" ;;
       --apk) TARGET=apk ;;
       --flatpak) TARGET=flatpak ;;
       --both) TARGET=both ;;
-      -h|--help)
-        awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "${BASH_SOURCE[0]}"
-        exit 0
+      --version=*) VERSION_OVERRIDE="${arg#--version=}"; VERSION_FLAG=1 ;;
+      --version)
+        [ $# -gt 0 ] || die "--version needs a version after it, like --version=1.2.3"
+        VERSION_OVERRIDE="$1"
+        VERSION_FLAG=1
+        shift
         ;;
+      -h|--help) usage; exit 0 ;;
       *) die "Unknown argument: $arg (see --help)" ;;
     esac
   done
@@ -247,6 +276,15 @@ fi
 TARGET="${TARGET:-apk}"
 if [ "$PRERELEASE" = 1 ] && [ "$TARGET" != apk ]; then
   die "Pre-releases are for the Android app: the Flatpak always follows the latest release."
+fi
+asks_version() {
+  case "$MODE" in
+    release | debug | playbundle | setversion) return 0 ;;
+  esac
+  return 1
+}
+if [ "$VERSION_FLAG" = 1 ] && ! asks_version; then
+  die "--version goes with --release, --publish, --prerelease, --debug, --play-bundle or --set-version."
 fi
 target_has_apk() { [ "$TARGET" = apk ] || [ "$TARGET" = both ]; }
 target_has_flatpak() { [ "$TARGET" = flatpak ] || [ "$TARGET" = both ]; }
@@ -265,8 +303,6 @@ if [ -r /etc/os-release ]; then
   esac
 fi
 
-# The packages for one need, by distribution. "base" is every build's (compilers, protoc,
-# cmake); "linux" is what the Linux app links to; "flatpak" packs it; "publish" releases it.
 packages_for() {
   case "$DISTRO:$1" in
     arch:base) echo base-devel git curl unzip tar perl cmake protobuf pkgconf ;;
@@ -301,7 +337,6 @@ package_missing() {
   esac
 }
 
-# Installs whatever the given needs are missing, after asking once.
 need_packages() {
   local group package missing=()
   if [ -z "$DISTRO" ]; then
@@ -335,7 +370,6 @@ need_packages() {
   say "Installed: ${missing[*]}"
 }
 
-# For a distribution this doesn't know: the commands that must exist.
 need_commands() {
   local command missing=()
   for command in "$@"; do
@@ -366,12 +400,11 @@ case "$(uname -m)" in
 esac
 [ "$(uname -s)" = Linux ] || die "This builds on Linux only."
 
-# Checks a download against a checksum; deletes it and stops if they differ.
 check_sum() {
   local file="$1" kind="$2" expected="$3" label="$4" actual
   [ -n "$expected" ] || { rm -f "$file"; die "No checksum was published for $label, so it was not used."; }
   case "$kind" in
-    sha256) actual="$(sha256sum "$file" | cut -d' ' -f1)" ;;
+    sha256) actual="$(ak_sha256 "$file")" ;;
     sha1) actual="$(sha1sum "$file" | cut -d' ' -f1)" ;;
   esac
   if [ "$actual" != "$expected" ]; then
@@ -397,7 +430,6 @@ ensure_rust() {
     export RUSTUP_HOME="$TOOLCHAIN/rust/rustup" CARGO_HOME="$TOOLCHAIN/rust/cargo"
     export PATH="$CARGO_HOME/bin:$PATH"
   elif command -v rustup >/dev/null 2>&1; then
-    # rustup is already installed (on Arch, the rustup package): it's used as it is.
     export PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH"
   else
     [ -n "$RUST_TRIPLE" ] || die "Rust can't be set up automatically on $(uname -m). Install rustup, then run this again."
@@ -420,7 +452,6 @@ ensure_rust() {
       die "Rust $RUST_CHANNEL could not be installed."
   fi
   rustup component add --toolchain "$RUST_CHANNEL" rustfmt clippy >/dev/null 2>&1 || true
-  # The project's own channel, whatever else is the default.
   export RUSTUP_TOOLCHAIN="$RUST_CHANNEL"
   say "Rust: $(rustc --version)"
 }
@@ -431,7 +462,6 @@ ensure_android_rust() {
     die "The Android targets for Rust could not be installed."
   if ! command -v cargo-ndk >/dev/null 2>&1; then
     say "Installing cargo-ndk"
-    # Built with the default toolchain: it's a tool, not part of NiiX.
     env -u RUSTUP_TOOLCHAIN cargo install --locked cargo-ndk || die "cargo-ndk could not be installed."
   fi
 }
@@ -456,12 +486,18 @@ ensure_jdk() {
   done
   [ -n "$ARCH" ] || die "A JDK can't be set up automatically on $(uname -m). Install JDK 21 and set JAVA_HOME."
   say "Setting up Java $JDK_FEATURE (Eclipse Temurin) in $TOOLCHAIN/jdk$JDK_FEATURE"
-  local archive="$TOOLCHAIN/jdk.tar.gz" sums="$TOOLCHAIN/jdk.sha256" final
-  final="$(curl -fL --retry 3 --proto '=https' --tlsv1.2 -sS -o "$archive" -w '%{url_effective}' \
+  local archive="$TOOLCHAIN/jdk.tar.gz" sums="$TOOLCHAIN/jdk.sha256" url expected
+  url="$(curl -f --retry 3 --proto '=https' --tlsv1.2 -sS -o /dev/null -w '%{redirect_url}' \
     "https://api.adoptium.net/v3/binary/latest/$JDK_FEATURE/ga/linux/$ARCH/jdk/hotspot/normal/eclipse")" ||
-    die "Could not download the JDK."
-  download "$final.sha256.txt" "$sums"
-  check_sum "$archive" sha256 "$(cut -d' ' -f1 < "$sums")" "JDK"
+    die "Could not find the JDK download."
+  url="${url%%\?*}"
+  [[ "$url" =~ ^https://github\.com/adoptium/[A-Za-z0-9._-]+/releases/download/[A-Za-z0-9._%+-]+/[A-Za-z0-9._-]+\.tar\.gz$ ]] ||
+    die "The JDK download address is not the one expected: ${url:-none}"
+  download "$url" "$archive"
+  download "$url.sha256.txt" "$sums"
+  expected="$(head -c 64 "$sums" | tr -d '\0')"
+  [[ "$expected" =~ ^[0-9a-f]{64}$ ]] || { rm -f "$archive" "$sums"; die "The JDK's published checksum could not be read. Nothing was installed."; }
+  check_sum "$archive" sha256 "$expected" "JDK"
   rm -rf "$TOOLCHAIN/jdk$JDK_FEATURE"
   mkdir -p "$TOOLCHAIN/jdk$JDK_FEATURE"
   tar -xzf "$archive" -C "$TOOLCHAIN/jdk$JDK_FEATURE" --strip-components=1
@@ -476,8 +512,6 @@ SDK_PLATFORM="android-36"
 SDK=""
 SDKMANAGER=""
 
-# The newest sdkmanager in the SDK. Updating the tools from themselves can leave the new ones in
-# cmdline-tools/latest-2, so each copy's own version decides, not its folder's name.
 find_sdkmanager() {
   local candidate revision best="" best_revision=""
   SDKMANAGER=""
@@ -494,12 +528,11 @@ find_sdkmanager() {
   SDKMANAGER="$best"
 }
 
-# Puts the command-line tools into $SDK, checked against the checksum in Google's own list.
 bootstrap_cmdline_tools() {
   local list="$TOOLCHAIN/repository2-3.xml" name sha zip="$TOOLCHAIN/cmdline-tools.zip"
   say "Setting up the Android SDK in $SDK"
   download "https://dl.google.com/android/repository/repository2-3.xml" "$list"
-  name="$(grep -oE 'commandlinetools-linux-[0-9]+_latest\.zip' "$list" | sort -t- -k3 -n | tail -n 1)"
+  name="$(grep -oE 'commandlinetools-linux-[0-9]+_latest\.zip' "$list" | sort -t- -k3 -n | tail -n 1 || true)"
   [ -n "$name" ] || die "Google's list of SDK packages has no command-line tools for Linux."
   sha="$(awk -v name="$name" '
       /<archive>/ { block = "" }
@@ -521,12 +554,94 @@ bootstrap_cmdline_tools() {
 }
 
 sdk_install() {
-  local status
+  local status=0
   set +o pipefail
-  yes 2>/dev/null | "$SDKMANAGER" --sdk_root="$SDK" "$@" >/dev/null
-  status=${PIPESTATUS[1]}
+  yes 2>/dev/null | "$SDKMANAGER" --sdk_root="$SDK" "$@" >/dev/null || status=$?
   set -o pipefail
   [ "$status" -eq 0 ] || die "sdkmanager could not install: $*"
+}
+
+SDK_CATALOG=""
+
+sdk_catalog() {
+  [ -z "$SDK_CATALOG" ] || return 0
+  local list="$TOOLCHAIN/repository2-3.xml" table="$TOOLCHAIN/sdk-packages.tsv"
+  download "https://dl.google.com/android/repository/repository2-3.xml" "$list"
+  sed 's/</\n</g' "$list" | awk '
+    function text(line) { sub(/^[^>]*>/, "", line); gsub(/[ \t\r]/, "", line); return line }
+    BEGIN { stable = "channel-0" }
+    /^<channel id="[^"]*">[ \t\r]*stable/ { stable = $0; sub(/^<channel id="/, "", stable); sub(/".*/, "", stable) }
+    /^<remotePackage / {
+      path = ""; channel = ""; url = ""; sum = ""
+      if (match($0, /path="[^"]*"/)) path = substr($0, RSTART + 6, RLENGTH - 7)
+    }
+    /^<channelRef / { if (match($0, /ref="[^"]*"/)) channel = substr($0, RSTART + 5, RLENGTH - 6) }
+    /^<archive>/ { a_url = ""; a_sum = ""; a_os = ""; a_arch = "" }
+    /^<checksum/ { a_sum = text($0) }
+    /^<url>/ { a_url = text($0) }
+    /^<host-os>/ { a_os = text($0) }
+    /^<host-arch>/ { a_arch = text($0) }
+    /^<\/archive>/ {
+      if ((a_os == "" || a_os == "linux") && (a_arch == "" || a_arch == "x64" || a_arch == "x86_64") && url == "") {
+        url = a_url; sum = a_sum
+      }
+    }
+    /^<\/remotePackage>/ {
+      if (path != "" && channel == stable && url != "" && sum != "") print path "\t" url "\t" sum
+      path = ""
+    }' > "$table"
+  rm -f "$list"
+  [ -s "$table" ] || die "Google's list of SDK packages could not be read. Check the connection, then run this again."
+  SDK_CATALOG="$table"
+}
+
+sdk_newest() {
+  awk -F'\t' -v pattern="$1" '$1 ~ pattern { print $1 }' "$SDK_CATALOG" | sort -uV | tail -n 1
+}
+
+sdk_has() {
+  [ -f "$SDK/${1//;//}/source.properties" ]
+}
+
+sdk_add() {
+  local package="$1" dest="$SDK/${1//;//}" errors="$TOOLCHAIN/sdkmanager.log" url sum kind zip stage top
+  sdk_has "$package" && return 0
+  say "Installing into the Android SDK: $package"
+  if [ -n "$SDKMANAGER" ]; then
+    set +o pipefail
+    yes 2>/dev/null | "$SDKMANAGER" --sdk_root="$SDK" "$package" >/dev/null 2>"$errors" || true
+    set -o pipefail
+    sdk_has "$package" && return 0
+  fi
+  sdk_catalog
+  url="$(awk -F'\t' -v p="$package" '$1 == p { print $2; exit }' "$SDK_CATALOG")"
+  sum="$(awk -F'\t' -v p="$package" '$1 == p { print $3; exit }' "$SDK_CATALOG")"
+  [ -n "$url" ] || die "Google's list of SDK packages has no $package for Linux."
+  case "${#sum}" in
+    40) kind=sha1 ;;
+    64) kind=sha256 ;;
+    *) die "Google's list of SDK packages has no usable checksum for $package." ;;
+  esac
+  [[ "$url" =~ ^[A-Za-z0-9._/-]+\.zip$ ]] && [[ "$url" != *..* ]] ||
+    die "The download address of $package is not the one expected: $url"
+  [[ "$sum" =~ ^[0-9a-f]+$ ]] || die "Google's list of SDK packages has no usable checksum for $package."
+  say "Downloading $package from Google directly (sdkmanager did not install it)"
+  zip="$TOOLCHAIN/sdk-package.zip"
+  stage="$SDK/.niix-unpack"
+  download "https://dl.google.com/android/repository/$url" "$zip"
+  check_sum "$zip" "$kind" "$sum" "$package"
+  rm -rf "$stage" "$dest"
+  mkdir -p "$stage" "$(dirname "$dest")"
+  unzip -q "$zip" -d "$stage" || { rm -rf "$stage" "$zip"; die "$package could not be unpacked."; }
+  rm -f "$zip"
+  top="$(find "$stage" -mindepth 1 -maxdepth 1)"
+  if [ "$(printf '%s\n' "$top" | wc -l)" = 1 ] && [ -d "$top" ]; then
+    mv "$top" "$dest"
+    rm -rf "$stage"
+  else
+    mv "$stage" "$dest"
+  fi
+  sdk_has "$package" || die "$package did not unpack as expected (no source.properties in $dest)."
 }
 
 ensure_android_sdk() {
@@ -543,10 +658,9 @@ ensure_android_sdk() {
   find_sdkmanager || bootstrap_cmdline_tools
 
   set +o pipefail
-  yes 2>/dev/null | "$SDKMANAGER" --sdk_root="$SDK" --licenses >/dev/null 2>&1
+  yes 2>/dev/null | "$SDKMANAGER" --sdk_root="$SDK" --licenses >/dev/null 2>&1 || true
   set -o pipefail
 
-  # Command-line tools older than Google's package list misread it: bring them up to date once.
   local marker="$SDK/.niix-cmdline-tools-checked"
   if [ ! -f "$marker" ] || [ -n "$(find "$marker" -mtime +30 2>/dev/null)" ]; then
     if "$SDKMANAGER" --sdk_root="$SDK" --list 2>&1 | grep -q "only understands SDK XML versions"; then
@@ -557,44 +671,41 @@ ensure_android_sdk() {
     touch "$marker"
   fi
 
-  local wanted=() list ndk build_tools
-  [ -d "$SDK/platform-tools" ] || wanted+=("platform-tools")
-  [ -d "$SDK/platforms/$SDK_PLATFORM" ] || wanted+=("platforms;$SDK_PLATFORM")
-  if ! ls -d "$SDK"/build-tools/36.* >/dev/null 2>&1 || ! ls -d "$SDK"/ndk/[0-9]* >/dev/null 2>&1; then
-    list="$("$SDKMANAGER" --sdk_root="$SDK" --list 2>/dev/null)" || die "sdkmanager could not list the packages."
-    if ! ls -d "$SDK"/build-tools/36.* >/dev/null 2>&1; then
-      build_tools="$(printf '%s\n' "$list" | grep -oE '^ *build-tools;36\.[0-9.]+ ' | tr -d ' ' | sort -uV | tail -n 1)"
-      [ -n "$build_tools" ] || die "sdkmanager offers no build-tools 36."
-      wanted+=("$build_tools")
-    fi
-    if ! ls -d "$SDK"/ndk/[0-9]* >/dev/null 2>&1; then
-      ndk="$(printf '%s\n' "$list" | grep -oE '^ *ndk;[0-9.]+ ' | tr -d ' ' | sort -uV | tail -n 1)"
-      [ -n "$ndk" ] || die "sdkmanager offers no NDK."
-      wanted+=("$ndk")
-    fi
+  local build_tools ndk
+  sdk_has "platform-tools" && sdk_has "platforms;$SDK_PLATFORM" &&
+    ls "$SDK"/build-tools/36.*/source.properties >/dev/null 2>&1 &&
+    ls "$SDK"/ndk/[0-9]*/source.properties >/dev/null 2>&1 || sdk_catalog
+  sdk_add "platform-tools"
+  sdk_add "platforms;$SDK_PLATFORM"
+  if ! ls "$SDK"/build-tools/36.*/source.properties >/dev/null 2>&1; then
+    build_tools="$(sdk_newest '^build-tools;36[.][0-9.]+$')"
+    [ -n "$build_tools" ] || die "Google's list of SDK packages has no build-tools 36."
+    sdk_add "$build_tools"
   fi
-  if [ ${#wanted[@]} -gt 0 ]; then
-    say "Installing into the Android SDK: ${wanted[*]} (this takes a few minutes)"
-    sdk_install "${wanted[@]}"
+  if ! ls "$SDK"/ndk/[0-9]*/source.properties >/dev/null 2>&1; then
+    ndk="$(sdk_newest '^ndk;[0-9.]+$')"
+    [ -n "$ndk" ] || die "Google's list of SDK packages has no NDK."
+    sdk_add "$ndk"
   fi
 
   export ANDROID_HOME="$SDK" ANDROID_SDK_ROOT="$SDK"
-  ANDROID_NDK_HOME="$(ls -d "$SDK"/ndk/[0-9]* 2>/dev/null | sort -V | tail -n 1 || true)"
+  ANDROID_NDK_HOME="$(ls "$SDK"/ndk/[0-9]*/source.properties 2>/dev/null | sort -V | tail -n 1 || true)"
+  ANDROID_NDK_HOME="${ANDROID_NDK_HOME%/source.properties}"
   [ -n "$ANDROID_NDK_HOME" ] || die "No NDK is installed in $SDK."
   export ANDROID_NDK_HOME
   local tools
-  tools="$(ls -d "$SDK"/build-tools/[0-9]* 2>/dev/null | sort -V | tail -n 1 || true)"
+  tools="$(ls "$SDK"/build-tools/[0-9]*/source.properties 2>/dev/null | sort -V | tail -n 1 || true)"
+  tools="${tools%/source.properties}"
   [ -n "$tools" ] || die "No build-tools are installed in $SDK."
   export PATH="$SDK/platform-tools:$tools:$PATH"
   printf 'sdk.dir=%s\n' "$SDK" > android/local.properties
   say "Android SDK: $SDK (NDK $(basename "$ANDROID_NDK_HOME"))"
 }
 
-# The Gradle wrapper runs code, so it must be the one Gradle published.
 readonly WRAPPER_SHA256="7d3a4ac4de1c32b59bc6a4eb8ecb8e612ccd0cf1ae1e99f66902da64df296172"
 check_wrapper() {
   local actual
-  actual="$(sha256sum android/gradle/wrapper/gradle-wrapper.jar | cut -d' ' -f1)"
+  actual="$(ak_sha256 android/gradle/wrapper/gradle-wrapper.jar)"
   [ "$actual" = "$WRAPPER_SHA256" ] ||
     die "android/gradle/wrapper/gradle-wrapper.jar is not the one Gradle published; it was not run." \
         "expected: $WRAPPER_SHA256" "actual:   $actual"
@@ -648,13 +759,7 @@ ensure_flatpak_tools() {
 
 # ---- Keys ---------------------------------------------------------------------------------------
 
-KEYS_HOME="${KEYS_HOME:-$HOME/.keys}"
-[ -f "$ROOT/scripts/android-keys.sh" ] || die "scripts/android-keys.sh is missing. Unzip the whole project into an empty folder."
-# shellcheck source=scripts/android-keys.sh
-source "$ROOT/scripts/android-keys.sh"
 RS_KEYS="$KEYS_HOME/niix-rs"
-# The old app's keys, where its BUILD.sh keeps them. Those that exist are used as they are, so
-# the Rust app signs with the same keys: nothing is copied, moved or replaced.
 OLD_KEYS="$(head -n 1 "$HOME/.config/niix/key-dir" 2>/dev/null || true)"
 OLD_KEYS="${NIIX_KEY_DIR:-${OLD_KEYS:-$KEYS_HOME/niix}}"
 if [ -f "$OLD_KEYS/update-signing-key.pem" ]; then
@@ -672,12 +777,9 @@ fi
 GPG_HOME="$RS_KEYS/gnupg"
 GPG_ID_FILE="$RS_KEYS/gpg-key-id"
 
-# The update key and APK certificate exposed with the old app's original key files: anyone
-# holding those can sign as NiiX, so nothing is ever signed with either.
 EXPOSED_UPDATE_KEY="9a6e9d9d475afb2945e5bb8afab19062058e131e4caafc44a76a41967973d4d8"
 EXPOSED_APK_CERT="055ac0d3b49f020a1555d66d5c373ba9094f8966c9f8ff4b260847e8de8a3b30"
 
-# A public key given as 64 hex digits (the old app's update-key.pub) or as base64, as base64.
 public_key_base64() {
   local key="$1"
   if [[ "$key" =~ ^[0-9a-fA-F]{64}$ ]]; then
@@ -699,9 +801,7 @@ play_value() {
 use_keytool() {
   ensure_jdk
   AK_KEYTOOL="$JAVA_HOME/bin/keytool"
-  AK_JAVA_HOME="$JAVA_HOME"
-  AK_APKSIGNER="$(command -v apksigner || true)"
-  export AK_KEYTOOL AK_JAVA_HOME AK_APKSIGNER
+  export AK_KEYTOOL
 }
 
 niix_release() {
@@ -725,23 +825,19 @@ keys_complete() {
     [ -f "$GPG_ID_FILE" ]
 }
 
-# Stops if a key is one of those exposed with the old app's original key files.
 check_not_exposed() {
   local public
   if [ -f "$UPDATE_KEY_FILE" ]; then
     public="$(niix_release public-key "$UPDATE_KEY_FILE")" || die "$UPDATE_KEY_FILE can't be read as an update key."
     [ "$(public_key_hex "$public")" != "$EXPOSED_UPDATE_KEY" ] ||
       die "$UPDATE_KEY_FILE is the update key that was exposed. Nothing was signed with it." \
-          "Move it away, then make a new one with option 16."
+          "Move it away, then make a new one with option 17."
   fi
-  # The APK key is only used for an APK. Its certificate must be read, or the check can't be
-  # trusted: no reading means no build.
   if target_has_apk && ak_shared_exists; then
     local digest
     use_keytool
     digest="$(ak_shared_digest)" ||
       die "Could not read the certificate of $AK_SHARED_KS." "Check the password in $AK_SHARED_ENV."
-    digest="$(printf '%s' "$digest" | tr -d ':' | tr '[:upper:]' '[:lower:]')"
     [ -n "$digest" ] ||
       die "Could not read the certificate of $AK_SHARED_KS." "Check the password in $AK_SHARED_ENV."
     [ "$digest" != "$EXPOSED_APK_CERT" ] ||
@@ -786,7 +882,6 @@ create_keys() {
         -keystore "$store" -storetype PKCS12 -storepass:env AK_NEW_PASSWORD -keypass:env AK_NEW_PASSWORD \
         -alias niix-upload -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=NiiX" >/dev/null 2>&1 ) ||
       { rm -f "$store"; die "keytool could not make the Google Play upload key."; }
-    # The same form as the old app's, so either script can use it.
     ( umask 077; printf 'storeFile=%s\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
         "$store" "$password" niix-upload "$password" > "$PLAY_PROPS" )
     made+=("the Google Play upload key ($store)")
@@ -811,20 +906,18 @@ create_keys() {
   else
     say "Made:"
     printf '      %s\n' "${made[@]}"
-    say "Back them up now (option 18), to two places that are offline. Without them no update can"
+    say "Back them up now (option 19), to two places that are offline. Without them no update can"
     say "ever be signed again; anyone who has them can sign one."
   fi
 }
 
-# Offers to make the keys when an option needs them and there are none yet.
 need_keys() {
   keys_complete && return 0
   say "The signing keys aren't all made yet."
-  ask_yes "Make the missing ones now, in $KEYS_HOME?" || die "Signed builds need the keys (option 16)."
+  ask_yes "Make the missing ones now, in $KEYS_HOME?" || die "Signed builds need the keys (option 17)."
   create_keys
 }
 
-# Sets what the release scripts read from the keys.
 export_keys() {
   local password
   password="$(ak_shared_password)" || die "$AK_SHARED_ENV has no KEYSTORE_PASSWORD."
@@ -840,11 +933,12 @@ export_keys() {
 }
 
 export_play_key() {
-  NIIX_KEYSTORE="$(play_value storeFile)" || die "$PLAY_PROPS has no storeFile."
-  NIIX_KEYSTORE_PASSWORD="$(play_value storePassword)" || die "$PLAY_PROPS has no storePassword."
-  NIIX_KEY_ALIAS="$(play_value keyAlias)" || die "$PLAY_PROPS has no keyAlias."
-  NIIX_KEY_PASSWORD="$(play_value keyPassword || printf '%s' "$NIIX_KEYSTORE_PASSWORD")"
-  export NIIX_KEYSTORE NIIX_KEYSTORE_PASSWORD NIIX_KEY_ALIAS NIIX_KEY_PASSWORD
+  NIIX_PLAY_KEYSTORE="$(play_value storeFile)" || die "$PLAY_PROPS has no storeFile."
+  NIIX_PLAY_KEYSTORE_PASSWORD="$(play_value storePassword)" || die "$PLAY_PROPS has no storePassword."
+  NIIX_PLAY_KEY_ALIAS="$(play_value keyAlias)" || die "$PLAY_PROPS has no keyAlias."
+  NIIX_PLAY_KEY_PASSWORD="$(play_value keyPassword || printf '%s' "$NIIX_PLAY_KEYSTORE_PASSWORD")"
+  [ -f "$NIIX_PLAY_KEYSTORE" ] || die "The Google Play upload key ($NIIX_PLAY_KEYSTORE) is missing. Restore it from your backup."
+  export NIIX_PLAY_KEYSTORE NIIX_PLAY_KEYSTORE_PASSWORD NIIX_PLAY_KEY_ALIAS NIIX_PLAY_KEY_PASSWORD
 }
 
 show_keys() {
@@ -886,7 +980,6 @@ backup_keys() {
   if [ -z "$dir" ]; then
     ask "Back up to which folder (such as a USB stick)? " dir
   fi
-  # A typed ~ is not expanded by read: it is done here.
   # shellcheck disable=SC2088
   case "$dir" in
     "~") dir="$HOME" ;;
@@ -899,59 +992,66 @@ backup_keys() {
 
 # ---- Version ------------------------------------------------------------------------------------
 
-current_version() {
-  awk '/^\[workspace.package\]/ { inside = 1; next } /^\[/ { inside = 0 }
-       inside && /^version *= *"/ { gsub(/.*= *"|".*/, ""); print; exit }' Cargo.toml
+workspace_crates() {
+  local manifest
+  for manifest in crates/*/Cargo.toml; do
+    grep -qE '^version\.workspace *= *true' "$manifest" || continue
+    awk '/^\[package\]/ { inside = 1; next } /^\[/ { inside = 0 }
+         inside && /^name *= *"/ { gsub(/.*= *"|".*/, ""); print; exit }' "$manifest"
+  done
+}
+
+locked_versions() {
+  awk -v names=" $1 " '
+    /^\[\[package\]\]$/ { if (name != "" && !sourced && index(names, " " name " ")) print version; name = ""; version = ""; sourced = 0; next }
+    /^name = "/ { name = $0; gsub(/^name = "|"$/, "", name) }
+    /^version = "/ { version = $0; gsub(/^version = "|"$/, "", version) }
+    /^source = / { sourced = 1 }
+    END { if (name != "" && !sourced && index(names, " " name " ")) print version }' Cargo.lock
 }
 
 set_version() {
-  local new="$1"
+  local new="$1" names
+  names="$(workspace_crates | tr '\n' ' ')"
+  [ -n "${names// /}" ] || die "No crate in crates/ takes its version from Cargo.toml."
+  [ -f Cargo.lock ] || die "Cargo.lock is missing. Unzip the whole project into an empty folder."
   awk -v new="$new" '/^\[workspace.package\]/ { inside = 1; print; next } /^\[/ { inside = 0 }
        inside && !done && /^version *= *"/ { print "version = \"" new "\""; done = 1; next } { print }' \
-    Cargo.toml > Cargo.toml.new && mv Cargo.toml.new Cargo.toml
+    Cargo.toml > Cargo.toml.new
+  awk -v new="$new" -v names=" $names" '
+    function flush(   i, line) {
+      for (i = 1; i <= n; i++) {
+        line = buf[i]
+        if (member && !sourced && line ~ /^version = "/) line = "version = \"" new "\""
+        print line
+      }
+      n = 0; member = 0; sourced = 0
+    }
+    /^\[\[package\]\]$/ { flush() }
+    { buf[++n] = $0 }
+    /^name = "/ { name = $0; gsub(/^name = "|"$/, "", name); if (index(names, " " name " ")) member = 1 }
+    /^source = / { sourced = 1 }
+    END { flush() }' Cargo.lock > Cargo.lock.new
+  mv Cargo.toml.new Cargo.toml
+  mv Cargo.lock.new Cargo.lock
   [ "$(current_version)" = "$new" ] || die "Could not set the version in Cargo.toml."
-  cargo update --workspace --offline >/dev/null 2>&1 || cargo update --workspace >/dev/null ||
-    die "Could not update Cargo.lock for version $new."
+  [ "$(locked_versions "$names" | sort -u)" = "$new" ] || die "Could not set the version in Cargo.lock."
 }
 
-valid_version() {
-  [[ "$1" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]] && [ "${BASH_REMATCH[2]}" -lt 100 ] && [ "${BASH_REMATCH[3]}" -lt 100 ]
-}
-
-version_number() {
-  local major minor patch
-  IFS=. read -r major minor patch <<< "$1"
-  printf '%d' "$((10#$major * 10000 + 10#$minor * 100 + 10#$patch))"
-}
-
-next_version() {
-  local major minor patch
-  IFS=. read -r major minor patch <<< "$1"
-  if [ "$((10#$patch))" -lt 99 ]; then
-    printf '%d.%d.%d' "$((10#$major))" "$((10#$minor))" "$((10#$patch + 1))"
-  elif [ "$((10#$minor))" -lt 99 ]; then
-    printf '%d.%d.0' "$((10#$major))" "$((10#$minor + 1))"
-  else
-    printf '%d.0.0' "$((10#$major + 1))"
-  fi
-}
-
-# Every release and tag name on GitHub, one per line: through the GitHub CLI when it is logged
-# in (which also sees private repositories and drafts), otherwise through the public API.
-# Fails if GitHub couldn't be asked.
 github_tag_names() {
   local repo="$1" kind page body code names
   if command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
-    gh api --paginate "repos/$repo/releases?per_page=100" --jq '.[].tag_name' || return 1
-    gh api --paginate "repos/$repo/tags?per_page=100" --jq '.[].name' || return 1
+    gh api --paginate "repos/$repo/releases?per_page=100" --jq '.[].tag_name' 2>/dev/null || return 1
+    gh api --paginate "repos/$repo/tags?per_page=100" --jq '.[].name' 2>/dev/null || return 1
     return 0
   fi
+  command -v curl >/dev/null 2>&1 || return 1
   for kind in releases tags; do
     page=1
     while [ "$page" -le 100 ]; do
       body="$(mktemp)"
-      code="$(curl -sS --retry 3 --retry-delay 2 --proto '=https' --tlsv1.2 -o "$body" -w '%{http_code}' \
-        -H 'Accept: application/vnd.github+json' \
+      code="$(curl -sS --retry 3 --retry-delay 2 --connect-timeout 10 --max-time 30 --proto '=https' --tlsv1.2 \
+        -o "$body" -w '%{http_code}' -H 'Accept: application/vnd.github+json' \
         "https://api.github.com/repos/$repo/$kind?per_page=100&page=$page" 2>/dev/null)" || code=000
       if [ "$code" != 200 ]; then
         rm -f "$body"
@@ -970,38 +1070,39 @@ github_tag_names() {
   done
 }
 
-# The highest version published on GitHub as a release or tag (v1.2.3), or nothing if there is
-# none yet. Fails if GitHub couldn't be asked.
 newest_github_version() {
-  local repo="$1" names name version best="" best_number=-1
+  local repo="$1" names name version number best="" best_number=-1
   names="$(github_tag_names "$repo")" || return 1
   while IFS= read -r name; do
     version="${name#v}"
     valid_version "$version" || continue
-    if [ "$(version_number "$version")" -gt "$best_number" ]; then
-      best="$version"
-      best_number="$(version_number "$version")"
+    number="$(version_number "$version")"
+    if [ "$number" -gt "$best_number" ]; then
+      best="$(plain_version "$version")"
+      best_number="$number"
     fi
   done <<< "$names"
   printf '%s' "$best"
 }
 
-# Asks which version to build, suggesting the one after the newest on GitHub, and refuses any
-# that isn't higher than it: a version that is already out, or lower, would never reach anyone
-# as an update. Publishing stops if GitHub can't be asked; a build that isn't published goes on
-# after a warning.
+plain_version() {
+  local major minor patch
+  IFS=. read -r major minor patch <<< "$1"
+  printf '%d.%d.%d' "$((10#$major))" "$((10#$minor))" "$((10#$patch))"
+}
+
 choose_version() {
-  local repo="${REPO:-${NIIX_REPO:-$(remembered repo || printf '%s' "$DEFAULT_REPO")}}"
-  local current newest="" suggested answer checked=1
+  local purpose="$1" current newest="" suggested answer checked=1 shown
   current="$(current_version)"
   valid_version "$current" || die "The version in Cargo.toml ($current) must be like 1.2.3."
-  say "Looking up the newest version on github.com/$repo"
-  if newest="$(newest_github_version "$repo")"; then
+  current="$(plain_version "$current")"
+  say "Looking up the newest release on github.com/$REPO"
+  if newest="$(newest_github_version "$REPO")"; then
     if [ -z "$newest" ]; then
-      say "Nothing is published there yet."
+      shown="nothing published yet"
       suggested="$current"
     else
-      say "Newest on GitHub: $newest. This folder is at $current."
+      shown="$newest"
       if [ "$(version_number "$current")" -gt "$(version_number "$newest")" ]; then
         suggested="$current"
       else
@@ -1010,38 +1111,67 @@ choose_version() {
     fi
   else
     checked=0
-    [ "$PUBLISH" = 0 ] || die "Could not look up the versions on github.com/$repo, so the version can't be checked." \
-      "Check the connection and your GitHub login (gh auth login), then try again."
-    warn "Could not look up the versions on github.com/$repo; the version can't be checked against them."
-    suggested="$current"
+    newest=""
+    shown="couldn't be reached"
+    case "$purpose" in
+      publish)
+        warn "Could not look up the releases on github.com/$REPO yet. They are looked up again after"
+        warn "signing in to GitHub, and nothing is published unless the version is higher."
+        suggested="$(next_version "$current")"
+        ;;
+      set)
+        warn "Could not look up the releases on github.com/$REPO; the version can't be checked against them."
+        suggested="$(next_version "$current")"
+        ;;
+      *)
+        warn "Could not look up the releases on github.com/$REPO; the version can't be checked against them."
+        suggested="$current"
+        ;;
+    esac
   fi
-  answer="${NIIX_VERSION:-}"
+  answer="$VERSION_OVERRIDE"
   if [ -z "$answer" ]; then
-    ask "Version to build [Enter for $suggested]: " answer
+    ask "Version (GitHub: $shown; this folder: $current) [Enter for $suggested]: " answer
     answer="${answer:-$suggested}"
   fi
+  answer="${answer//[[:space:]]/}"
   answer="${answer#v}"
-  valid_version "$answer" || die "'$answer' is not a version like 1.2.3 (the last two parts below 100)."
+  valid_version "$answer" || die "'$answer' is not a version like 1.2.3 (three numbers with dots, the last two below 100)."
+  answer="$(plain_version "$answer")"
   if [ "$checked" = 1 ] && [ -n "$newest" ] &&
     [ "$(version_number "$answer")" -le "$(version_number "$newest")" ]; then
-    die "$answer isn't higher than $newest, the newest version on GitHub. Choose $(next_version "$newest") or higher."
+    die "$answer isn't higher than $newest, the newest release on GitHub: apps wouldn't take it as an update." \
+      "Choose $(next_version "$newest") or higher."
   fi
-  if [ "$PUBLISH" = 1 ] && gh release view "v$answer" --repo "$repo" >/dev/null 2>&1; then
-    die "v$answer is already published. Choose a higher version."
+  if [ "$(version_number "$answer")" -lt "$(version_number "$current")" ]; then
+    warn "$answer is lower than this folder's $current: a phone with a $current build refuses it until that is uninstalled."
   fi
-  if [ "$answer" != "$current" ]; then
+  if [ "$answer" = "$(current_version)" ]; then
+    say "Version: $answer, as it was."
+  else
     set_version "$answer"
-    say "Version set to $answer in Cargo.toml."
+    say "Version: $current -> $answer (written into Cargo.toml and Cargo.lock)."
   fi
   VERSION="$answer"
 }
 
+check_version_on_github() {
+  local newest
+  say "Checking $VERSION against the releases on github.com/$REPO"
+  newest="$(newest_github_version "$REPO")" ||
+    die "Could not look up the releases on github.com/$REPO, so $VERSION can't be checked. Nothing was published." \
+      "Check the connection and your GitHub login (gh auth status), then try again."
+  if [ -n "$newest" ] && [ "$(version_number "$VERSION")" -le "$(version_number "$newest")" ]; then
+    die "$VERSION isn't higher than $newest, the newest release on github.com/$REPO. Nothing was built or published." \
+      "Run it again and choose $(next_version "$newest") or higher."
+  fi
+  say "$VERSION is higher than ${newest:-anything published}: it will be offered as an update."
+}
+
 # ---- Source -------------------------------------------------------------------------------------
 
-# Only these go into the published source and the reviewer's archive. A new file in the folder
-# stays private until it is added here on purpose.
-SOURCE_ENTRIES=(README.md LICENSE BUILD.sh Cargo.toml Cargo.lock rust-toolchain.toml rustfmt.toml .gitignore
-  crates android packaging docs scripts licenses)
+SOURCE_ENTRIES=(README.md PRIVACY.md LICENSE BUILD.sh Cargo.toml Cargo.lock rust-toolchain.toml rustfmt.toml .gitignore
+  crates android packaging docs scripts licenses fastlane)
 
 stage_source() {
   local stage="$1" entry
@@ -1050,24 +1180,20 @@ stage_source() {
     [ -e "$entry" ] || continue
     cp -a "$entry" "$stage/"
   done
-  rm -rf "$stage/android/.gradle" "$stage/android/build" "$stage/android/app/build" \
-    "$stage/android/app/src/main/jniLibs" "$stage/android/app/src/main/java/uniffi" \
+  rm -rf "$stage/android/app/src/main/jniLibs" "$stage/android/app/src/main/java/uniffi" \
     "$stage/android/local.properties" "$stage/android/.kotlin"
   find "$stage" -type d \( -name target -o -name build -o -name .gradle \) -prune -exec rm -rf {} + 2>/dev/null || true
 
-  # Second and third guards: by name, then by content. A leaked key can't be unleaked.
   local leaked
   leaked="$(find "$stage" -type f \( -name '*.jks' -o -name '*.keystore' -o -name '*.p12' -o -name '*.pfx' \
-      -o -name '*.pem' -o -name '*.key' -o -name 'local.properties' -o -name '*.env' -o -name 'signing.env' \
+      -o -name '*.pem' -o -name '*.key' -o -name 'local.properties' -o -name '*.env' \
       -o -name 'build.log' \) 2>/dev/null || true)"
   if [ -n "$leaked" ]; then
     rm -rf "$stage"
     die "Refusing: key-shaped or private files are in the source:" "$leaked"
   fi
-  # A real key file has the marker at the start of a line. Code that recognises the marker (as
-  # update.rs does, in quotes) has it inside a line, and isn't a key.
-  if grep -rlE "^-----BEGIN ([A-Z0-9]+ )*PRIVATE KEY" "$stage" >/dev/null 2>&1; then
-    leaked="$(grep -rlE "^-----BEGIN ([A-Z0-9]+ )*PRIVATE KEY" "$stage")"
+  leaked="$(grep -rlE "^-----BEGIN ([A-Z0-9]+ )*PRIVATE KEY" "$stage" 2>/dev/null || true)"
+  if [ -n "$leaked" ]; then
     rm -rf "$stage"
     die "Refusing: a private key block is inside these files:" "$leaked"
   fi
@@ -1080,15 +1206,8 @@ stage_source() {
   done < <(find "$stage" -type f -size -100k)
 }
 
-# Replaces the repository's main branch with this source; sets SOURCE_COMMIT.
-# Kept as they are on GitHub: added from here only if GitHub doesn't have them yet.
 KEEP_ON_GITHUB=(screens .github)
 
-# Puts this folder's source on GitHub as one normal commit on top of what is there: nothing is
-# force-pushed and the history stays. What belongs to the source (SOURCE_ENTRIES) is mirrored
-# exactly, so a file deleted here goes there too. KEEP_ON_GITHUB stays as GitHub has it.
-# Anything else on GitHub is shown and kept unless removing it is confirmed. The changes are
-# shown before anything is pushed. Sets SOURCE_COMMIT, the commit a release points at.
 push_source() {
   local message="$1" work clone branch entry keep others="" path deleted bad="" answer name email login
   command -v git >/dev/null 2>&1 || die "git is needed to push the source."
@@ -1097,7 +1216,6 @@ push_source() {
   branch="$(gh repo view "$REPO" --json defaultBranchRef --jq '.defaultBranchRef.name // ""' 2>/dev/null || true)"
   branch="${branch:-main}"
   say "Fetching $REPO"
-  gh auth setup-git >/dev/null 2>&1 || true
   if ! git clone --quiet "https://github.com/$REPO.git" "$clone" 2>/dev/null; then
     rm -rf "$work"
     die "Could not fetch $REPO, so nothing was pushed."
@@ -1121,7 +1239,6 @@ push_source() {
   done
   git -C "$clone" add -A
 
-  # Whatever else is on GitHub (an older project's folders, say).
   while IFS= read -r path; do
     [ -n "$path" ] || continue
     printf '%s\n' "${SOURCE_ENTRIES[@]}" "${KEEP_ON_GITHUB[@]}" | grep -qxF -- "$path" || others+="$path"$'\n'
@@ -1139,7 +1256,6 @@ push_source() {
     fi
   fi
 
-  # Checked, not trusted: only the source and what was just agreed to goes.
   deleted="$(git -C "$clone" diff --cached --name-only --diff-filter=D)"
   while IFS= read -r path; do
     [ -n "$path" ] || continue
@@ -1163,8 +1279,6 @@ push_source() {
   git -C "$clone" diff --cached --stat | tail -n 25
   if [ -n "$deleted" ]; then
     say "Deleted on GitHub because they're gone here:"
-    # awk reads to the end: head would stop early, and the write into the closed pipe would
-    # stop the whole script.
     printf '%s\n' "$deleted" | awk 'NR <= 50 { print "    " $0 } END { if (NR > 50) print "    ... and " NR - 50 " more" }'
   fi
   if has_tty; then
@@ -1194,19 +1308,16 @@ push_source() {
   say "Source pushed to https://github.com/$REPO ($branch), commit $SOURCE_COMMIT."
 }
 
-# The size and SHA-256 GitHub has for each of a release's files compared with the ones here:
-# "ok", "pending" when only GitHub's SHA-256 isn't shown yet, or what is wrong.
 release_state() {
   local tag="$1" file name size sha assets remote_size remote_digest pending=0
   shift
-  # One line per file: name, size, digest (empty while GitHub hasn't worked it out).
   assets="$(gh api "repos/$REPO/releases/tags/$tag" \
     --jq '.assets[] | [.name, (.size | tostring), (.digest // "")] | join("\t")' 2>/dev/null)" ||
     { printf 'the release is not there'; return 0; }
   for file in "$@"; do
     name="$(basename "$file")"
     size="$(stat -c %s "$file")"
-    sha="$(sha256sum "$file" | cut -d' ' -f1)"
+    sha="$(ak_sha256 "$file")"
     remote_size="$(printf '%s\n' "$assets" | awk -F'\t' -v n="$name" '$1 == n { print $2; exit }')"
     remote_digest="$(printf '%s\n' "$assets" | awk -F'\t' -v n="$name" '$1 == n { print $3; exit }')"
     if [ "$remote_size" != "$size" ]; then
@@ -1223,8 +1334,6 @@ release_state() {
   if [ "$pending" = 1 ]; then printf 'pending'; else printf 'ok'; fi
 }
 
-# Makes GitHub Pages serve the gh-pages branch, where the Flatpak repository is: turned on if
-# it is off, switched over if it serves something else, left alone if it already serves it.
 use_pages_branch() {
   local current out
   current="$(gh api "repos/$REPO/pages" --jq '"\(.source.branch // "") \(.source.path // "")"' 2>/dev/null || true)"
@@ -1237,7 +1346,6 @@ use_pages_branch() {
   fi
   case "$out" in
     *409* | *"already enabled"*)
-      # On already, for something else (the branch it serves is only readable sometimes).
       if gh api -X PUT "repos/$REPO/pages" -f "source[branch]=gh-pages" -f "source[path]=/" >/dev/null 2>&1; then
         if [ -n "${current// /}" ]; then
           say "GitHub Pages now serves the gh-pages branch (it served $current before)."
@@ -1254,22 +1362,22 @@ use_pages_branch() {
     "Then publish again: the version is the same, and the parts already done are skipped or redone."
 }
 
-# Uploads the files of a release again, replacing what is there.
 reupload() {
   local tag="$1"
   shift
   gh release upload "$tag" "$@" --repo "$REPO" --clobber >/dev/null 2>&1 || true
 }
 
-# Publishes what scripts/release.sh built: the Flatpak repository to GitHub Pages, then the
-# release v<version> at the commit push_source made, then checks it the way the apps will:
-# every file complete with GitHub's SHA-256 matching, and the release the latest one (a
-# pre-release instead goes to the pre-release channel).
 publish_release() {
   local tag="v$VERSION" list="$ROOT/.release/files" pages="$ROOT/.release/pages" files=() file
-  local notice=niix-android.notice pre_tag=prerelease-channel pre_notice=niix-android-pre.notice
+  local env="$ROOT/.release/env" notice pre_tag pre_notice site
   local flags=() attempt state latest
-  [ -f "$list" ] || die "Nothing was built to publish ($list is missing)."
+  [ -f "$list" ] && [ -f "$env" ] || die "Nothing was built to publish ($list is missing)."
+  notice="$(ak_value "$env" NOTICE_NAME || true)"
+  pre_tag="$(ak_value "$env" PRE_TAG || true)"
+  pre_notice="$(ak_value "$env" PRE_NOTICE_NAME || true)"
+  site="$(ak_value "$env" PAGES || true)"
+  [ -n "$notice" ] && [ -n "$pre_tag" ] && [ -n "$pre_notice" ] && [ -n "$site" ] || die "$env is incomplete."
   mapfile -t files < "$list"
   [ "${#files[@]}" -gt 0 ] || die "Nothing was built to publish."
   for file in "${files[@]}"; do
@@ -1284,7 +1392,6 @@ publish_release() {
   if target_has_flatpak; then
     say "Publishing the Flatpak repository to GitHub Pages"
     [ -d "$pages/.git" ] || die "The Flatpak repository wasn't prepared for publishing."
-    # The Flatpak repository keeps its own history, so the branch is one commit each time.
     git -C "$pages" checkout --quiet --orphan "release-$VERSION"
     git -C "$pages" add -A
     git -C "$pages" -c user.name=niix-release -c user.email=niix-release@users.noreply.github.com \
@@ -1294,7 +1401,6 @@ publish_release() {
   fi
 
   if ! target_has_apk && [ "$PRERELEASE" = 0 ]; then
-    # Phones read the notice from the latest release, so the last one is carried forward.
     rm -rf "$ROOT/.release/previous"
     if gh release download --repo "$REPO" --pattern "$notice" --dir "$ROOT/.release/previous" >/dev/null 2>&1; then
       cp "$ROOT/.release/previous/$notice" "$ROOT/dist/$notice"
@@ -1307,7 +1413,6 @@ publish_release() {
   if [ "$PRERELEASE" = 1 ]; then flags+=(--prerelease); else flags+=(--latest); fi
   gh release create "$tag" "${files[@]}" "${flags[@]}" >/dev/null || die "GitHub didn't take the release."
 
-  # A failed upload can leave a broken file behind, and the notice's SHA-256 wouldn't match.
   for attempt in 1 2 3 4 5; do
     state="$(release_state "$tag" "${files[@]}")"
     [ "$state" = ok ] && break
@@ -1324,7 +1429,7 @@ publish_release() {
   [ "$state" = ok ] || die "The release on GitHub isn't right: $state." \
     "Fix it with: gh release upload $tag ${files[*]} --repo $REPO --clobber"
   for file in "${files[@]}"; do
-    say "On GitHub: $(basename "$file"), $(stat -c %s "$file") bytes, SHA-256 $(sha256sum "$file" | cut -d' ' -f1)"
+    say "On GitHub: $(basename "$file"), $(stat -c %s "$file") bytes, SHA-256 $(ak_sha256 "$file")"
   done
 
   if [ "$PRERELEASE" = 1 ] && target_has_apk; then
@@ -1347,17 +1452,28 @@ publish_release() {
   fi
   say "Published: https://github.com/$REPO/releases/tag/$tag"
   if target_has_flatpak; then
-    say "Flatpak: https://${REPO%%/*}.github.io/${REPO#*/}/"
+    say "Flatpak: $site/"
   fi
 }
 
-choose_repo() {
-  REPO="${NIIX_REPO:-$(remembered repo || true)}"
+valid_repo() {
+  [[ "$1" =~ ^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$ ]] || die "'$1' is not owner/name."
+}
+
+ask_repo() {
   if [ -z "$REPO" ]; then
-    ask "GitHub repository to publish to, as owner/name (its main branch becomes this source) [$DEFAULT_REPO]: " REPO
-    REPO="${REPO:-$DEFAULT_REPO}"
+    REPO="${NIIX_REPO:-$(remembered repo || true)}"
+    if [ -z "$REPO" ]; then
+      ask "GitHub repository to publish to, as owner/name (its main branch becomes this source) [$DEFAULT_REPO]: " REPO
+      REPO="${REPO:-$DEFAULT_REPO}"
+    fi
   fi
-  [[ "$REPO" =~ ^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$ ]] || die "'$REPO' is not owner/name."
+  valid_repo "$REPO"
+  export NIIX_REPO="$REPO"
+}
+
+choose_repo() {
+  ask_repo
   gh repo view "$REPO" >/dev/null 2>&1 || die "$REPO can't be reached with your GitHub login."
   remember repo "$REPO"
   export NIIX_REPO="$REPO"
@@ -1384,8 +1500,6 @@ newest_apk() {
 
 # ---- Doing it -----------------------------------------------------------------------------------
 
-# Files earlier versions of NiiX had and this one doesn't. Unzipping a newer version over an
-# older one leaves them behind, and some would stop the build.
 OBSOLETE_FILES=(
   android/app/src/main/java/app/niix/ui/UpdateDownloadDialog.kt
   android/app/src/main/res/layout/dialog_update_progress.xml
@@ -1408,15 +1522,31 @@ case "$MODE" in
 esac
 
 if [ "$MODE" = release ]; then
-  say "NiiX $(current_version): release ($TARGET${PUBLISH:+$([ "$PUBLISH" = 1 ] && printf ', publish')}) on ${DISTRO:-an unrecognised distribution}"
+  say "NiiX $(current_version): release ($TARGET$([ "$PUBLISH" = 1 ] && printf ', publish' || true)) on ${DISTRO:-an unrecognised distribution}"
 else
   say "NiiX $(current_version): $MODE on ${DISTRO:-an unrecognised distribution}"
+fi
+
+if asks_version; then
+  if [ "$PUBLISH" = 1 ]; then
+    ask_repo
+    choose_version publish
+  else
+    REPO="${NIIX_REPO:-$(default_repo)}"
+    valid_repo "$REPO"
+    case "$MODE" in
+      release | playbundle) export NIIX_REPO="$REPO" ;;
+    esac
+    if [ "$MODE" = setversion ]; then choose_version set; else choose_version build; fi
+  fi
+  if [ "$PUBLISH" = 1 ] || [ "$MODE" = playbundle ] || { [ "$MODE" = release ] && target_has_apk; }; then
+    choose_notes
+  fi
 fi
 
 case "$MODE" in
   setup)
     need_packages base linux flatpak publish
-    ensure_rust
     ensure_android_sdk
     ensure_android_rust
     check_wrapper
@@ -1425,7 +1555,6 @@ case "$MODE" in
 
   debug)
     ensure_android
-    choose_version
     scripts/build-android.sh debug
     mkdir -p dist
     cp android/app/build/outputs/apk/full/debug/app-full-debug.apk "dist/NiiX-$(current_version)-debug.apk"
@@ -1437,22 +1566,17 @@ case "$MODE" in
     target_has_flatpak && ensure_flatpak_tools
     need_keys
     export_keys
+    ! target_has_apk || export_play_key
     if [ "$PUBLISH" = 1 ]; then
       ensure_gh
       choose_repo
-      choose_version
-      choose_notes
-      # Built first, so nothing goes to GitHub unless the build worked. Then the source, so
-      # the release points at exactly what it was built from, then the release.
+      check_version_on_github
       flags=(--publish)
       [ "$PRERELEASE" = 0 ] || flags+=(--prerelease)
       scripts/release.sh "$TARGET" "${flags[@]}"
       push_source "NiiX $VERSION"
       publish_release
     else
-      # Not published: the repository only goes into the links the builds carry.
-      export NIIX_REPO="${NIIX_REPO:-$(remembered repo || printf '%s' "$DEFAULT_REPO")}"
-      choose_version
       scripts/release.sh "$TARGET"
     fi
     ;;
@@ -1461,11 +1585,9 @@ case "$MODE" in
     ensure_android
     need_keys
     export_play_key
-    export NIIX_REPO="${NIIX_REPO:-$(remembered repo || printf '%s' "$DEFAULT_REPO")}"
-    choose_version
     scripts/release.sh play
-    say "Upload dist/NiiX-$(current_version).aab in the Play Console. The first time, choose Play App"
-    say "Signing and give Google the upload key's certificate: $NIIX_KEYSTORE"
+    say "Everything for the Play Console is in dist/google-play; dist/google-play/UPLOAD.md says where"
+    say "each file goes."
     ;;
 
   install)
@@ -1506,6 +1628,10 @@ case "$MODE" in
     need_linux
     ensure_rust
     cargo run --release -p niix-linux
+    ;;
+
+  setversion)
+    say "The next release is NiiX $VERSION. Build it with option 1, 4, 9 or 10, or publish it with option 2, 3 or 11."
     ;;
 
   pushsource)

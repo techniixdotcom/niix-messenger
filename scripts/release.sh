@@ -3,6 +3,8 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 ROOT="$(pwd)"
+# shellcheck source=scripts/version.sh
+source "$ROOT/scripts/version.sh"
 
 APP_ID=app.niix.NiiX
 BRANCH=stable
@@ -89,8 +91,8 @@ if want_flatpak; then
     need gpg "Install GnuPG with your package manager."
 fi
 
-VERSION="$(sed -n '/^version = "/{s/^version = "\(.*\)"$/\1/p;q}' Cargo.toml)"
-[[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "The version in Cargo.toml ($VERSION) must be like 1.2.3."
+VERSION="$(current_version)"
+valid_version "$VERSION" || fail "The version in Cargo.toml ($VERSION) must be like 1.2.3."
 TAG="v$VERSION"
 
 REPO="${NIIX_REPO:-}"
@@ -106,7 +108,6 @@ PAGES="https://${OWNER,,}.github.io/$NAME"
 FLATPAK_URL="$PAGES/repo/"
 NOTICE_NAME=niix-android.notice
 NOTICE_URL="https://github.com/$REPO/releases/latest/download/$NOTICE_NAME"
-# Pre-releases are never "latest", so their notice lives in a release of its own that stays put.
 PRE_TAG=prerelease-channel
 PRE_NOTICE_NAME=niix-android-pre.notice
 PRE_NOTICE_URL="https://github.com/$REPO/releases/download/$PRE_TAG/$PRE_NOTICE_NAME"
@@ -119,8 +120,16 @@ case "$NOTES" in
 esac
 [ -n "$NOTES" ] || fail "NIIX_NOTES is empty."
 
+have_play_key() {
+    [ -n "${NIIX_PLAY_KEYSTORE:-}" ] && [ -n "${NIIX_PLAY_KEYSTORE_PASSWORD:-}" ] && [ -n "${NIIX_PLAY_KEY_ALIAS:-}" ]
+}
+
+niix_release() {
+    cargo run -q --release -p niix-release -- "$@"
+}
+
 if want_play; then
-    [ -n "${NIIX_KEYSTORE:-}" ] || fail "A Play bundle needs NIIX_KEYSTORE, NIIX_KEYSTORE_PASSWORD and NIIX_KEY_ALIAS (see build-android.sh)."
+    have_play_key || fail "A Play bundle needs NIIX_PLAY_KEYSTORE, NIIX_PLAY_KEYSTORE_PASSWORD and NIIX_PLAY_KEY_ALIAS, the Google Play upload key. ./BUILD.sh sets them."
 fi
 if want_apk; then
     [ -n "${NIIX_UPDATE_SECRET:-}" ] || fail "An apk release needs NIIX_UPDATE_SECRET. Make the keys with: ./BUILD.sh --create-keys"
@@ -140,12 +149,81 @@ if [ "$PUBLISH" = 1 ]; then
 fi
 
 mkdir -p "$WORK" "$DIST"
-rm -f "$DIST"/* "$WORK/files"
+find "$DIST" -mindepth 1 -delete
+rm -f "$WORK/files" "$WORK/env"
 FILES=()
+
+VERSION_CODE="$(version_number "$VERSION")"
+STORE_META="$ROOT/fastlane/metadata/android/en-US"
+CHANGELOG="$STORE_META/changelogs/$VERSION_CODE.txt"
+
+write_store_version() {
+    if [ "$PRERELEASE" = 1 ]; then
+        printf '%s\n' \
+            "# Written by scripts/release.sh. A pre-release: F-Droid only takes versions written as" \
+            "# versionName and versionCode, so it skips this one." \
+            "preReleaseName=$VERSION" "preReleaseCode=$VERSION_CODE" >"$ROOT/android/version.properties"
+    else
+        printf '%s\n' \
+            "# Written by scripts/release.sh from Cargo.toml at every release build, and read by F-Droid" \
+            "# to find new versions. The app itself takes its version from Cargo.toml." \
+            "versionName=$VERSION" "versionCode=$VERSION_CODE" >"$ROOT/android/version.properties"
+    fi
+    [ -d "$STORE_META" ] || fail "The store texts and pictures are missing ($STORE_META)."
+    mkdir -p "$STORE_META/changelogs"
+    if [ -n "${NIIX_NOTES:-}" ] || [ ! -s "$CHANGELOG" ]; then
+        printf '%s\n' "$NOTES" >"$CHANGELOG"
+    fi
+    [ "$(wc -m <"$CHANGELOG")" -le 500 ] || fail "The notes in $CHANGELOG are longer than the 500 characters the stores allow."
+}
+
+build_play_bundle() {
+    step "Building the Google Play bundle $VERSION"
+    NIIX_KEYSTORE="$NIIX_PLAY_KEYSTORE" NIIX_KEYSTORE_PASSWORD="$NIIX_PLAY_KEYSTORE_PASSWORD" \
+        NIIX_KEY_ALIAS="$NIIX_PLAY_KEY_ALIAS" NIIX_KEY_PASSWORD="${NIIX_PLAY_KEY_PASSWORD:-$NIIX_PLAY_KEYSTORE_PASSWORD}" \
+        scripts/build-android.sh play
+    AAB="$ROOT/android/app/build/outputs/bundle/playRelease/app-play-release.aab"
+    [ -f "$AAB" ] || fail "The Play bundle was not built."
+}
+
+make_play_folder() {
+    local out="$DIST/google-play" listing
+    listing="$out/store-listing"
+    step "Putting together dist/google-play"
+    mkdir -p "$listing/phone-screenshots"
+    cp "$AAB" "$out/NiiX-$VERSION.aab"
+    { printf '<en-US>\n'; cat "$CHANGELOG"; printf '</en-US>\n'; } >"$out/release-notes.txt"
+    cp "$STORE_META/title.txt" "$listing/app-name.txt"
+    cp "$STORE_META/short_description.txt" "$listing/short-description.txt"
+    cp "$STORE_META/full_description.txt" "$listing/full-description.txt"
+    cp "$STORE_META/images/icon.png" "$listing/app-icon-512.png"
+    cp "$STORE_META/images/featureGraphic.png" "$listing/feature-graphic-1024x500.png"
+    cp "$STORE_META"/images/phoneScreenshots/* "$listing/phone-screenshots/"
+    sed -e "s|@VERSION@|$VERSION|g" -e "s|@CODE@|$VERSION_CODE|g" -e "s|@REPO@|$REPO|g" \
+        "$ROOT/packaging/stores/google-play.md" >"$out/UPLOAD.md"
+}
+
+make_fdroid_folder() {
+    local out="$DIST/f-droid" ndk
+    step "Putting together dist/f-droid"
+    ndk="$(basename "${ANDROID_NDK_HOME:-}")"
+    [[ "$ndk" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "Could not tell the NDK's version from ANDROID_NDK_HOME (${ANDROID_NDK_HOME:-not set})."
+    mkdir -p "$out"
+    sed -e "s|@VERSION@|$VERSION|g" -e "s|@CODE@|$VERSION_CODE|g" -e "s|@REPO@|$REPO|g" \
+        -e "s|@OWNER@|$OWNER|g" -e "s|@NDK@|$ndk|g" \
+        "$ROOT/packaging/stores/app.niix.rs.yml" >"$out/app.niix.rs.yml"
+    sed -e "s|@VERSION@|$VERSION|g" -e "s|@CODE@|$VERSION_CODE|g" -e "s|@REPO@|$REPO|g" \
+        "$ROOT/packaging/stores/f-droid.md" >"$out/SUBMIT.md"
+    cp -r "$ROOT/fastlane" "$out/fastlane"
+}
+
+if want_apk || want_play; then
+    write_store_version
+fi
 
 if want_apk; then
     step "Building the Android release $VERSION"
-    UPDATE_KEY="$(cargo run -q --release -p niix-release -- public-key "$NIIX_UPDATE_SECRET")"
+    UPDATE_KEY="$(niix_release public-key "$NIIX_UPDATE_SECRET")"
     [ "$UPDATE_KEY" != "$NIIX_UPDATE_STANDBY" ] || fail "The standby key must be a different key from the update key."
     NIIX_UPDATE_KEY="$UPDATE_KEY" NIIX_UPDATE_STANDBY_KEY="$NIIX_UPDATE_STANDBY" \
         NIIX_UPDATE_URL="$NOTICE_URL" NIIX_UPDATE_PRE_URL="$PRE_NOTICE_URL" scripts/build-android.sh release
@@ -159,19 +237,22 @@ if want_apk; then
     step "Signing the update notice"
     SIGNED_NOTICE="$NOTICE_NAME"
     [ "$PRERELEASE" = 0 ] || SIGNED_NOTICE="$PRE_NOTICE_NAME"
-    cargo run -q --release -p niix-release -- \
+    niix_release \
         sign "$NIIX_UPDATE_SECRET" android "$VERSION" "$APK_URL" "$DIST/$APK_NAME" "$NOTES" "$DIST/$SIGNED_NOTICE"
-    cargo run -q --release -p niix-release -- verify "$UPDATE_KEY" "$DIST/$SIGNED_NOTICE"
+    niix_release verify "$UPDATE_KEY" "$DIST/$SIGNED_NOTICE"
     FILES+=("$DIST/$APK_NAME" "$DIST/$SIGNED_NOTICE")
 fi
 
-if want_play; then
-    step "Building the Google Play bundle $VERSION"
-    scripts/build-android.sh play
-    AAB="$ROOT/android/app/build/outputs/bundle/playRelease/app-play-release.aab"
-    [ -f "$AAB" ] || fail "The Play bundle was not built."
-    cp "$AAB" "$DIST/NiiX-$VERSION.aab"
-    FILES+=("$DIST/NiiX-$VERSION.aab")
+if want_apk || want_play; then
+    if have_play_key; then
+        build_play_bundle
+        make_play_folder
+    else
+        printf '\nNo complete Google Play upload key given (NIIX_PLAY_KEYSTORE, NIIX_PLAY_KEYSTORE_PASSWORD, NIIX_PLAY_KEY_ALIAS), so no dist/google-play.\n'
+    fi
+fi
+if want_apk && [ "$PRERELEASE" = 0 ]; then
+    make_fdroid_folder
 fi
 
 if want_flatpak; then
@@ -192,8 +273,6 @@ if want_flatpak; then
     mkdir -p "$PAGES_DIR"
     FLATPAK_REPO="$PAGES_DIR/repo"
     if [ -f "$FLATPAK_REPO/config" ]; then
-        # The published repository comes back through git, which keeps no empty folders, and
-        # OSTree refuses to open a repository without these.
         mkdir -p "$FLATPAK_REPO/objects" "$FLATPAK_REPO/refs/heads" "$FLATPAK_REPO/refs/remotes" \
             "$FLATPAK_REPO/refs/mirrors" "$FLATPAK_REPO/tmp/cache" "$FLATPAK_REPO/state" \
             "$FLATPAK_REPO/extensions"
@@ -207,7 +286,6 @@ if want_flatpak; then
         "packaging/flatpak/$APP_ID.yml" >"$MANIFEST"
     grep -q "path: $ROOT\$" "$MANIFEST" || fail "Could not point the manifest at the source."
     grep -q "NIIX_HOMEPAGE: $HOMEPAGE\$" "$MANIFEST" || fail "Could not set the homepage in the manifest."
-    # The key may live in a keyring of its own (./BUILD.sh keeps it with the other keys).
     GPG_HOME=()
     [ -z "${GNUPGHOME:-}" ] || GPG_HOME=(--gpg-homedir="$GNUPGHOME")
     flatpak-builder --user --install-deps-from=flathub --force-clean \
@@ -279,8 +357,13 @@ step "Built"
 for file in "${FILES[@]}"; do
     printf '  %s\n' "$file"
 done
-# What ./BUILD.sh publishes.
-printf '%s\n' "${FILES[@]}" >"$WORK/files"
+for folder in google-play f-droid; do
+    [ ! -d "$DIST/$folder" ] || printf '  %s/  (see UPLOAD.md or SUBMIT.md in it)\n' "$DIST/$folder"
+done
+: >"$WORK/files"
+[ "${#FILES[@]}" -eq 0 ] || printf '%s\n' "${FILES[@]}" >"$WORK/files"
+printf '%s\n' "NOTICE_NAME=$NOTICE_NAME" "PRE_TAG=$PRE_TAG" "PRE_NOTICE_NAME=$PRE_NOTICE_NAME" \
+    "PAGES=$PAGES" >"$WORK/env"
 if [ "$PUBLISH" = 1 ]; then
     printf '\nReady to publish: ./BUILD.sh pushes the source, then publishes these.\n'
 fi

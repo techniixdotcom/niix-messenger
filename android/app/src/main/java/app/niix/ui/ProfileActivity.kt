@@ -21,21 +21,13 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/**
- * A profile page. Your own, with your photo, name and share code; or, with [EXTRA_CONTACT], a
- * contact's or group member's, with what you can do about them. Opened from group info with
- * [EXTRA_GROUP] it also has what a group admin can do. In both, tapping a photo shows it full size.
- */
 class ProfileActivity : SecureActivity() {
-
     private lateinit var avatar: TextView
     private lateinit var name: TextView
     private var photo: Bitmap? = null
 
-    /** The contact whose page this is, or null for your own. */
     private var contact: Long? = null
 
-    /** The group this page was opened from, if any. */
     private var group: Long? = null
     private val contactDialogs by lazy { ContactDialogs(this) }
 
@@ -50,6 +42,7 @@ class ProfileActivity : SecureActivity() {
         }
     }
 
+    // ---- Lifecycle ----
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_profile)
@@ -77,7 +70,6 @@ class ProfileActivity : SecureActivity() {
     override fun onResume() {
         super.onResume()
         if (isFinishing) return
-        // Again on every resume: the chat can rename, block or verify the contact meanwhile.
         val id = contact
         if (id == null) loadProfile() else loadContact(id)
     }
@@ -139,7 +131,6 @@ class ProfileActivity : SecureActivity() {
             val page = withContext(Dispatchers.IO) {
                 runCatching {
                     val info = core.contact(id)
-                    // Muting belongs to the chat; a group member who isn't a contact has none yet.
                     val chat = core.chats().firstOrNull { !it.isGroup && it.contact?.id == id }
                     ContactPage(info, core.contactPicture(id), chat?.muted ?: false, groupId?.let { core.group(it) })
                 }.getOrNull()
@@ -176,11 +167,8 @@ class ProfileActivity : SecureActivity() {
                 setText(if (info.blocked) R.string.menu_unblock else R.string.menu_block)
                 setOnClickListener { if (info.blocked) confirmUnblock(id) else block(id) }
             }
-            // Promote and remove, only for the group's admin, about someone in it. A group has
-            // one admin, so anyone else in it can be made the admin.
             val inGroup = page.group?.members?.any { it.id == id } == true
             findViewById<View>(R.id.group_card).visibility = if (page.group?.adminIsMe == true && inGroup) View.VISIBLE else View.GONE
-            findViewById<View>(R.id.row_group_promote).visibility = View.VISIBLE
         }
     }
 
@@ -202,20 +190,12 @@ class ProfileActivity : SecureActivity() {
             .showDestructive()
     }
 
-    /**
-     * Runs an admin action, then goes back to group info if [closeAfter] (the page is about a
-     * membership that's gone), or shows the page again. Says why if it didn't work.
-     */
     private fun groupAction(closeAfter: Boolean, action: (uniffi.niix_ffi.Niix) -> Unit) {
         withCore(action) {
             if (closeAfter) finish() else contact?.let { loadContact(it) }
         }
     }
 
-    /**
-     * Goes back to the chat when that's where this page was opened from, so it isn't opened twice.
-     * Otherwise opens it, in place of this page.
-     */
     private fun openChat(id: Long) {
         if (intent.getBooleanExtra(EXTRA_FROM_CHAT, false)) {
             finish()
@@ -277,7 +257,6 @@ class ProfileActivity : SecureActivity() {
         }
     }
 
-    /** A thumbnail of the QR code. Tries again until the code can be read. */
     private fun loadCode() {
         val core = app.niix ?: return
         lifecycleScope.launch {
@@ -351,14 +330,12 @@ class ProfileActivity : SecureActivity() {
             .showDestructive()
     }
 
+    // ---- Constants ----
     companion object {
-        /** A contact's id, to show their page instead of your own. */
         const val EXTRA_CONTACT = "contact"
 
-        /** With EXTRA_CONTACT: the group it was opened from, which adds the admin's options. */
         const val EXTRA_GROUP = "group"
 
-        /** With EXTRA_CONTACT: opened from the chat with them, which "Send message" goes back to. */
         const val EXTRA_FROM_CHAT = "from_chat"
     }
 }

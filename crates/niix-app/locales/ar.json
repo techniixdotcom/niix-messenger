@@ -124,6 +124,7 @@
  "The contact and the chat are deleted from this computer. If they write again, they show up as someone new.": "تُحذف جهة الاتصال والمحادثة من هذا الحاسوب. إن راسلك مجددًا فسيظهر كشخص جديد.",
  "The data folder can't be created: {problem}": "تعذّر إنشاء مجلد البيانات: {problem}",
  "The device key can't be saved: {problem}": "تعذّر حفظ مفتاح الجهاز: {problem}",
+ "The device key could not be removed.": "تعذّر حذف مفتاح الجهاز.",
  "The device key could not be saved.": "تعذّر حفظ مفتاح الجهاز.",
  "The device key file is damaged.": "ملف مفتاح الجهاز تالف.",
  "The device key is missing from the keystore.": "مفتاح الجهاز غير موجود في مخزن المفاتيح.",

@@ -1,7 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Every colour the app draws with. Each theme in themes.xml gives them values, so changing
-         the theme changes everything at once; nothing refers to a fixed colour. -->
     <attr name="niixBg" format="color" />
     <attr name="niixSurface" format="color" />
     <attr name="niixSurfaceVariant" format="color" />
@@ -24,6 +22,5 @@
     <attr name="niixKey" format="color" />
     <attr name="niixKeyAlt" format="color" />
     <attr name="niixSearchHighlight" format="color" />
-    <!-- See-through surface for dialogs, menus and sheets, as in TestTube's NiiX theme. -->
     <attr name="niixGlass" format="color" />
 </resources>

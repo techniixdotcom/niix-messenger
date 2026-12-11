@@ -3,6 +3,8 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 ROOT="$(pwd)"
+# shellcheck source=scripts/version.sh
+source "$ROOT/scripts/version.sh"
 
 fail() {
     printf 'error: %s\n' "$1" >&2
@@ -38,8 +40,10 @@ command -v python3 >/dev/null || fail "python3 is not installed."
 command -v curl >/dev/null || fail "curl is not installed."
 
 APP_ID=app.niix.NiiX
-VERSION="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)"
-[[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "The version in Cargo.toml ($VERSION) must be like 1.2.3."
+GENERATOR_COMMIT=9d86d336a39b9af38b86f114b6ce5820fe260f91
+GENERATOR_SHA256=0a2db6be87d75910facef28ab46d4d6460802e8419ab850d0caa6a364d26b380
+VERSION="$(current_version)"
+valid_version "$VERSION" || fail "The version in Cargo.toml ($VERSION) must be like 1.2.3."
 TAG="v$VERSION"
 if [ -n "${NIIX_REPO:-}" ]; then
     URL="https://github.com/$NIIX_REPO"
@@ -53,7 +57,7 @@ URL="${URL%.git}.git"
 [[ "$URL" =~ ^https://github\.com/[A-Za-z0-9-]+/[A-Za-z0-9._-]+\.git$ ]] || fail "origin ($URL) must be a GitHub repository."
 COMMIT="$(git ls-remote "$URL" "refs/tags/$TAG^{}" | cut -f1)"
 [ -n "$COMMIT" ] || COMMIT="$(git ls-remote "$URL" "refs/tags/$TAG" | cut -f1)"
-[ -n "$COMMIT" ] || fail "$TAG is not on GitHub yet. Publish the release first (./BUILD.sh, option 2 or 17)."
+[ -n "$COMMIT" ] || fail "$TAG is not on GitHub yet. Publish the release first (./BUILD.sh, option 2 or 11)."
 HOMEPAGE="${URL%.git}"
 
 OUT="$ROOT/flathub"
@@ -61,9 +65,11 @@ mkdir -p "$OUT"
 TOOLS="$ROOT/.release/flatpak-builder-tools"
 python3 -m venv "$TOOLS/venv" >/dev/null 2>&1 || fail "Could not make a Python virtual environment (install python3-venv)."
 "$TOOLS/venv/bin/pip" install --quiet --upgrade aiohttp tomlkit >/dev/null || fail "Could not install the generator's Python packages."
-curl -fsSL -o "$TOOLS/flatpak-cargo-generator.py" \
-    https://raw.githubusercontent.com/flatpak/flatpak-builder-tools/master/cargo/flatpak-cargo-generator.py ||
+curl -fsSL --proto '=https' --tlsv1.2 -o "$TOOLS/flatpak-cargo-generator.py" \
+    "https://raw.githubusercontent.com/flatpak/flatpak-builder-tools/$GENERATOR_COMMIT/cargo/flatpak-cargo-generator.py" ||
     fail "Could not download flatpak-cargo-generator.py."
+[ "$(sha256sum "$TOOLS/flatpak-cargo-generator.py" | cut -d' ' -f1)" = "$GENERATOR_SHA256" ] ||
+    fail "flatpak-cargo-generator.py is not the reviewed copy (its SHA-256 differs). Nothing was run."
 printf '==> Listing the crates\n'
 "$TOOLS/venv/bin/python" "$TOOLS/flatpak-cargo-generator.py" Cargo.lock -o "$OUT/cargo-sources.json" ||
     fail "Could not list the crates."
@@ -75,7 +81,6 @@ import sys
 source, target, url, tag, commit, homepage = sys.argv[1:]
 text = open(source, encoding="utf-8").read()
 replacements = [
-    # Flathub builds without the network: the crates come from cargo-sources.json.
     (
         "      # Cargo fetches the crates (each checked against Cargo.lock) while building.\n"
         "      build-args:\n"

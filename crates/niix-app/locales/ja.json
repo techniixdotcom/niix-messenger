@@ -124,6 +124,7 @@
  "The contact and the chat are deleted from this computer. If they write again, they show up as someone new.": "連絡先とチャットがこのコンピューターから削除されます。相手がまたメッセージを送ってきた場合は、新しい人として表示されます。",
  "The data folder can't be created: {problem}": "データフォルダーを作成できません：{problem}",
  "The device key can't be saved: {problem}": "デバイスの鍵を保存できません：{problem}",
+ "The device key could not be removed.": "デバイスの鍵を削除できませんでした。",
  "The device key could not be saved.": "デバイスの鍵を保存できませんでした。",
  "The device key file is damaged.": "デバイスの鍵ファイルが壊れています。",
  "The device key is missing from the keystore.": "キーストアにデバイスの鍵がありません。",

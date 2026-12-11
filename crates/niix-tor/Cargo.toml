@@ -11,14 +11,14 @@ workspace = true
 
 [dependencies]
 niix-core = { path = "../niix-core" }
-arti-client = { version = "0.48", default-features = false, features = ["tokio", "rustls", "onion-service-client", "onion-service-service", "experimental-api", "ephemeral-keystore"] }
-tor-hsservice = "0.48"
-tor-hscrypto = "0.48"
-tor-llcrypto = "0.48"
-tor-keymgr = { version = "0.48", features = ["ephemeral-keystore"] }
-tor-cell = "0.48"
-tor-proto = "0.48"
-tor-config = "0.48"
+arti-client = { version = "0.49", default-features = false, features = ["tokio", "rustls", "onion-service-client", "onion-service-service", "experimental-api", "ephemeral-keystore", "vanguards"] }
+tor-hsservice = "0.49"
+tor-hscrypto = "0.49"
+tor-llcrypto = "0.49"
+tor-keymgr = { version = "0.49", features = ["ephemeral-keystore"] }
+tor-cell = "0.49"
+tor-proto = "0.49"
+tor-config = "0.49"
 futures-util = "0.3"
 http-body-util = "0.1.5"
 hyper = { version = "1.12.0", features = ["client", "http1"] }
@@ -27,7 +27,7 @@ tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring
 webpki-roots = "1.0.12"
 thiserror = "2"
 tokio = { version = "1", features = ["rt", "sync", "macros", "time", "net"] }
-tor-rtcompat = { version = "0.48", features = ["tokio", "rustls"] }
+tor-rtcompat = { version = "0.49", features = ["tokio", "rustls"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }
 

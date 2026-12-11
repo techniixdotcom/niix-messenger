@@ -44,9 +44,7 @@
     <string name="console_incorrect">رمز المرور غير صحيح</string>
     <string name="step_setup_passcode">اشتقاق المفتاح من رمز المرور (Argon2id، 64 MiB) وإنشاء قاعدة البيانات المشفرة</string>
     <string name="step_setup_device">إنشاء قاعدة البيانات المشفرة</string>
-    <string name="step_profile">حفظ الملف الشخصي</string>
     <string name="step_duress">تعيين رمز الإكراه (Argon2id)</string>
-    <string name="step_keys">توليد مفاتيح الهوية والمفاتيح المسبقة Kyber-1024</string>
     <string name="step_ready">تم؛ يتصل Tor في الخلفية</string>
     <string name="step_unlock">اشتقاق المفتاح (Argon2id، 64 MiB) وفتح قاعدة البيانات</string>
     <string name="step_open">فتح قاعدة البيانات المشفرة</string>
@@ -57,7 +55,6 @@
     <string name="hint_duress_optional">رمز الإكراه (اختياري)</string>
     <string name="duress_invalid">يجب أن يكون رمز الإكراه 6 أرقام على الأقل ومختلفًا عن رمز مرورك</string>
     <string name="no_messages">لا توجد رسائل بعد</string>
-    <string name="message_deleted">حُذفت هذه الرسالة</string>
     <string name="attachment_label">[مرفق]</string>
     <string name="menu_my_code">رمزي</string>
     <string name="menu_block">حظر جهة الاتصال</string>
@@ -109,7 +106,6 @@
     <string name="setting_remote_wipe_on">مفعّل. يمكن لـ %1$d من جهات الاتصال المحددة مسح هذا الجهاز.</string>
     <string name="remote_wipe_title">المسح عن بُعد</string>
     <string name="remote_wipe_explain">عند التفعيل، يمكن لجهة اتصال تحددها أنت أن تمسح هذا الجهاز عن بُعد.\n\nلا يملك هذا الإذن إلا من تحددهم، ويُبلَّغون عند تحديدهم. سحب الإذن يسري فورًا.\n\nلا يُرسل أي رد، فلا يستطيع المرسل معرفة ما إذا تم المسح أو حتى ما إذا كان هذا الجهاز موجودًا.</string>
-    <string name="remote_wipe_enable">تفعيل</string>
     <string name="remote_wipe_disable">إيقاف</string>
     <string name="toast_verify_no_identity">لا يمكن التوثيق بعد. تبادل رسالة مع جهة الاتصال هذه أولًا.</string>
     <string name="remote_wipe_about">كيف يعمل…</string>
@@ -118,7 +114,6 @@
     <string name="remote_wipe_send_body">سيُطلب من %1$s مسح كل شيء على جهازه.\n\nلا يمكن التراجع عن هذا، ولن تتلقى أي تأكيد: الجهاز الممسوح يبدو تمامًا مثل جهاز مُطفأ.</string>
     <string name="remote_wipe_send_confirm">إرسال طلب المسح</string>
     <string name="remote_wipe_sent">أُرسل الطلب. لا يوجد تأكيد عن قصد.</string>
-    <string name="remote_wipe_no_identity">تبادل رسالة مع جهة الاتصال هذه أولًا حتى يرتبط الإذن بهويتها.</string>
     <string name="remote_wipe_nominate">تحديد جهة اتصال…</string>
     <string name="remote_wipe_manage">جهات الاتصال المحددة…</string>
     <string name="remote_wipe_none_nominated">لم تُحدَّد أي جهة اتصال بعد</string>
@@ -271,7 +266,6 @@
     <string name="group_add_members">إضافة أعضاء</string>
     <string name="group_promote">ترقية إلى مشرف</string>
     <string name="group_remove">إزالة من المجموعة</string>
-    <string name="group_not_admin">يمكن لمشرفي المجموعة فقط القيام بذلك</string>
     <string name="group_no_candidates">لا توجد جهات اتصال أخرى لإضافتها</string>
     <string name="group_leave">مغادرة المجموعة</string>
     <string name="group_leave_desc">حذف هذه المجموعة ورسائلها من هذا الجهاز</string>
@@ -312,15 +306,6 @@
     <string name="enable_passcode_title">تعيين رمز مرور</string>
     <string name="error_unknown">خطأ غير معروف</string>
     <string name="update_no_changelog">(لا توجد ملاحظات للإصدار)</string>
-    <string name="install_err_missing">التحديث المنزّل غير موجود أو فارغ.</string>
-    <string name="install_err_start">تعذّر بدء التثبيت: %1$s</string>
-    <string name="install_cancelled">أُلغي التثبيت.</string>
-    <string name="install_blocked">منع Android التثبيت%1$s. في بعض الهواتف يجب السماح لهذا التطبيق بتثبيت التطبيقات غير المعروفة من الإعدادات › التطبيقات › الوصول الخاص.</string>
-    <string name="install_conflict">يتعارض هذا التحديث مع الإصدار المثبّت%1$s. يعني ذلك عادةً أنه موقّع بمفتاح مختلف عن التطبيق الموجود على هذا الجهاز، ولن يقبله Android أبدًا كتحديث. صدّر نسخة احتياطية من الإعدادات أولًا، ثم أزل التطبيق وأعد تثبيته؛ بعدها ستعمل التحديثات.</string>
-    <string name="install_incompatible">هذا التحديث غير متوافق مع هذا الجهاز%1$s.</string>
-    <string name="install_invalid">اعتبر Android ملف التحديث غير صالح%1$s. يحدث هذا عادةً إذا لم يكن رقم الإصدار أعلى من الإصدار المثبّت.</string>
-    <string name="install_storage">لا توجد مساحة كافية لتثبيت التحديث%1$s.</string>
-    <string name="install_failed">فشل التثبيت (الرمز %1$d)%2$s.</string>
     <string name="onboarding_link">الربط بحساب موجود</string>
     <string name="link_title">ربط هذا الجهاز</string>
     <string name="link_waiting_network">جارٍ الاتصال بـ Tor…</string>
@@ -341,7 +326,6 @@
     <string name="devices_linked">رُبط الجهاز</string>
     <string name="devices_not_link_code">هذا ليس رمز ربط. امسح الرمز الظاهر على الجهاز الجديد.</string>
     <string name="devices_too_many">هذا الحساب موجود بالفعل على %1$d أجهزة</string>
-    <string name="devices_unreachable">تعذّر الوصول إلى الجهاز الجديد. أبقِ رمزه على الشاشة وحاول مجددًا.</string>
     <string name="scan_link_prompt">امسح الرمز على الجهاز الجديد</string>
     <string name="devices_join">ربط هذا الجهاز بحساب آخر</string>
     <string-array name="decoy_names">
@@ -399,7 +383,6 @@
     <string name="stopped_notice_dismiss">ليس الآن</string>
     <string name="setting_announce_online">إبلاغ جهات الاتصال عند عودتي إلى الاتصال</string>
     <string name="setting_announce_online_desc">بعد إعادة الاتصال تتلقى جهات اتصالك رسالة صغيرة جدًا كي ترسل هواتفهم فورًا ما كان ينتظرك. متوقف افتراضيًا: فهو يُعلمهم متى تعود إلى الاتصال.</string>
-    <string name="install_samsung_auto_blocker">على هواتف سامسونج يكون السبب عادةً «الحظر التلقائي» الذي لا يسمح إلا بتطبيقات Galaxy Store وPlay Store. أوقفه من الإعدادات › الأمان والخصوصية › الحظر التلقائي، ثم حدّث التطبيق وأعد تشغيله إن شئت.</string>
     <string name="inactivity_wipe_after">بعد %1$s دون استخدام</string>
     <plurals name="duration_days">
         <item quantity="zero">%1$d يوم</item>
@@ -442,7 +425,6 @@
     <string name="attachment_kind_audio">صوت</string>
     <string name="certificate_unknown">غير معروف</string>
 
-    <!-- Voice calls -->
     <string name="menu_voice_call">مكالمة صوتية</string>
     <string name="menu_calls_allow">السماح بالمكالمات الصوتية</string>
     <string name="menu_calls_stop">إيقاف السماح بالمكالمات الصوتية</string>
@@ -452,11 +434,9 @@
     <string name="calls_allowed_toast">تم السماح بالمكالمات. ستصبح ممكنة عندما يسمح بها الطرف الآخر أيضًا.</string>
     <string name="calls_stopped_toast">تم إيقاف المكالمات</string>
     <string name="calls_need_verification">المكالمات الصوتية ممكنة فقط مع جهات الاتصال التي تحققت من رقم الأمان الخاص بها. تحقق منه معه أولًا.</string>
-    <string name="calls_waiting">لم يسمح %1$s بالمكالمات معك بعد</string>
     <string name="calls_unavailable">المكالمات غير ممكنة في هذه المحادثة بعد</string>
     <string name="call_status_calling">جارٍ الاتصال…</string>
     <string name="call_status_incoming">مكالمة واردة</string>
-    <string name="call_status_connecting">جارٍ الربط…</string>
     <string name="call_ended">انتهت المكالمة</string>
     <string name="call_declined">مرفوضة</string>
     <string name="call_busy">مشغول</string>
@@ -479,10 +459,8 @@
     <string name="call_safety_hint">اقرآه لبعضكما. إن تطابق فلا أحد بينكما.</string>
     <string name="call_hidden_name">مكالمة NiiX</string>
     <string name="notif_calls_channel">المكالمات</string>
-    <string name="notif_call_ongoing_channel">مكالمة جارية</string>
     <string name="notif_incoming_call">مكالمة واردة</string>
     <string name="notif_missed_call">مكالمة فائتة</string>
-    <string name="notif_call_in_progress">مكالمة جارية</string>
     <string name="call_ring_title">لترنّ المكالمات كما يجب</string>
     <string name="call_ring_full_screen">لكي تبقى المكالمة على الشاشة حتى ترد أو ترفض، يحتاج NiiX إلى إذن بعرض الإشعارات بملء الشاشة. بدونه يُخفي Android المكالمة الواردة بعد بضع ثوانٍ، مع أنها تظل ترنّ في لوحة الإشعارات.\n\nفي الشاشة التالية، فعّل الإشعارات بملء الشاشة لـ NiiX.</string>
     <string name="call_ring_notifications_off">إشعارات NiiX متوقفة، لذا لا يمكن للمكالمات الواردة أن ترنّ. فعّلها لتتمكن من الرد على المكالمات.</string>

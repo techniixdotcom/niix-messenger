@@ -124,6 +124,7 @@
  "The contact and the chat are deleted from this computer. If they write again, they show up as someone new.": "Il contatto e la chat vengono eliminati da questo computer. Se scrive di nuovo, apparirà come una persona nuova.",
  "The data folder can't be created: {problem}": "Impossibile creare la cartella dei dati: {problem}",
  "The device key can't be saved: {problem}": "Impossibile salvare la chiave del dispositivo: {problem}",
+ "The device key could not be removed.": "Non è stato possibile rimuovere la chiave del dispositivo.",
  "The device key could not be saved.": "Non è stato possibile salvare la chiave del dispositivo.",
  "The device key file is damaged.": "Il file della chiave del dispositivo è danneggiato.",
  "The device key is missing from the keystore.": "La chiave del dispositivo manca dall’archivio chiavi.",

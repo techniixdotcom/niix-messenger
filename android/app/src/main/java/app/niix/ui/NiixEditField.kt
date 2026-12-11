@@ -6,12 +6,11 @@ import android.widget.EditText
 import app.niix.R
 
 object NiixEditField {
-
     fun create(context: Context, hint: String, multiline: Boolean = false): EditText {
         return EditText(context).apply {
             this.hint = hint
             setBackgroundResource(R.drawable.input_bg)
-            setPadding(dp(context, 14), dp(context, 12), dp(context, 14), dp(context, 12))
+            setPadding(context.dp(14), context.dp(12), context.dp(14), context.dp(12))
             textSize = 15f
             setTextColor(context.themeColor(R.attr.niixOnSurface))
             setHintTextColor(context.themeColor(R.attr.niixOnSurfaceMuted))
@@ -27,6 +26,4 @@ object NiixEditField {
             isLongClickable = true
         }
     }
-
-    private fun dp(context: Context, value: Int): Int = (value * context.resources.displayMetrics.density).toInt()
 }

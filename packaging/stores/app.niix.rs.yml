@@ -1,0 +1,38 @@
+Categories:
+  - Internet
+License: AGPL-3.0-only
+AuthorName: @OWNER@
+SourceCode: https://github.com/@REPO@
+IssueTracker: https://github.com/@REPO@/issues
+Changelog: https://github.com/@REPO@/releases
+
+AutoName: NiiX
+
+RepoType: git
+Repo: https://github.com/@REPO@.git
+
+Builds:
+  - versionName: @VERSION@
+    versionCode: @CODE@
+    commit: v@VERSION@
+    subdir: android/app
+    sudo:
+      - apt-get update
+      - apt-get install -y cmake protobuf-compiler
+    gradle:
+      - fdroid
+    build:
+      - curl --proto '=https' --tlsv1.2 -sSf -o rustup-init.sh https://sh.rustup.rs
+      - sh rustup-init.sh -y --profile minimal --default-toolchain none --no-modify-path
+      - export PATH="$HOME/.cargo/bin:$PATH"
+      - cd ../..
+      - rustup toolchain install
+      - cargo install cargo-ndk --version 4.1.2 --locked
+      - scripts/build-android.sh fdroid
+    ndk: @NDK@
+
+AutoUpdateMode: Version
+UpdateCheckMode: Tags ^v[0-9]+\.[0-9]+\.[0-9]+$
+UpdateCheckData: android/version.properties|versionCode=(\d+)|android/version.properties|versionName=(\S+)
+CurrentVersion: @VERSION@
+CurrentVersionCode: @CODE@

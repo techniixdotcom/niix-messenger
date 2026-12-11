@@ -12,13 +12,6 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-/**
- * The device secret: 32 random bytes that tie the app's data to this phone.
- *
- * They are stored encrypted under a key that lives in the Android Keystore and can't be taken
- * off the device, so a copy of the app's files is useless anywhere else. The core combines the
- * secret with the passcode; nothing else in the app touches keys.
- */
 object DeviceSecret {
     private const val KEYSTORE = "AndroidKeyStore"
     private const val ALIAS = "niix_device_secret"
@@ -27,10 +20,6 @@ object DeviceSecret {
     private const val TAG_BITS = 128
     private const val SECRET_BYTES = 32
 
-    /**
-     * The secret, made on first use. Throws if it exists but can't be read: making a new one
-     * then would look exactly like a wrong passcode and strand the user's data.
-     */
     fun loadOrCreate(context: Context): ByteArray {
         val file = File(context.filesDir, FILE)
         val store = KeyStore.getInstance(KEYSTORE).apply { load(null) }
@@ -58,6 +47,21 @@ object DeviceSecret {
         }
         check(temporary.renameTo(file)) { tr("The device key could not be saved.") }
         return secret
+    }
+
+    fun destroy(context: Context) {
+        val file = File(context.filesDir, FILE)
+        if (file.exists()) {
+            runCatching {
+                file.outputStream().use { out ->
+                    out.write(ByteArray(file.length().toInt().coerceIn(0, 4096)).also { SecureRandom().nextBytes(it) })
+                    out.fd.sync()
+                }
+            }
+            check(file.delete() || !file.exists()) { tr("The device key could not be removed.") }
+        }
+        val store = KeyStore.getInstance(KEYSTORE).apply { load(null) }
+        if (store.containsAlias(ALIAS)) store.deleteEntry(ALIAS)
     }
 
     private fun newKey(strongBox: Boolean): SecretKey? = try {

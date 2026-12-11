@@ -55,7 +55,7 @@ for second in $(seq 1 30); do
     fi
 done
 LOG="$(adb logcat -d -b crash,main '*:E' 2>/dev/null || true)"
-if printf '%s' "$LOG" | grep -E "FATAL EXCEPTION|ANR in $PACKAGE|Fatal signal" | grep -q .; then
+if grep -qE "FATAL EXCEPTION|ANR in $PACKAGE|Fatal signal" <<<"$LOG"; then
     printf '%s\n' "$LOG" | grep -E -A30 "FATAL EXCEPTION|ANR in $PACKAGE|Fatal signal" >&2
     FAILED=1
 fi

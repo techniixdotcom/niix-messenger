@@ -1,19 +1,14 @@
-//! What went wrong, in words for people, in their language.
-//!
-//! The errors themselves keep short English descriptions for logs; these are what the apps show.
-
 use niix_core::engine::EngineError;
 use niix_core::session::SessionError;
 
 use crate::AppError;
 use crate::i18n::{tr, trn};
 
-/// A sentence saying what went wrong, for showing.
 pub trait Describe {
-    /// The sentence, in the current language.
     fn describe(&self) -> String;
 }
 
+// ---- AppError ----
 impl Describe for AppError {
     fn describe(&self) -> String {
         match self {
@@ -36,8 +31,6 @@ impl Describe for AppError {
 }
 
 impl AppError {
-    /// What went wrong underneath, for the few errors where that is all there is to go on: a
-    /// line for the setup console and for bug reports. It names no keys and no contents.
     pub fn detail(&self) -> Option<String> {
         match self {
             Self::Damaged(detail) => Some(detail.clone()),
@@ -47,7 +40,6 @@ impl AppError {
         }
     }
 
-    /// [`Describe::describe`], with [`AppError::detail`] under it where there is one.
     pub fn describe_with_detail(&self) -> String {
         match self.detail() {
             Some(detail) if !detail.is_empty() => format!("{}\n({detail})", self.describe()),
@@ -56,7 +48,6 @@ impl AppError {
     }
 }
 
-/// "Too many wrong passcodes. Try again in …", for a wait of `seconds`.
 pub fn wait_text(seconds: u64) -> String {
     if seconds > 60 {
         let minutes = seconds.div_ceil(60);
@@ -76,6 +67,7 @@ pub fn wait_text(seconds: u64) -> String {
     }
 }
 
+// ---- EngineError ----
 impl Describe for EngineError {
     fn describe(&self) -> String {
         match self {
@@ -95,7 +87,6 @@ impl Describe for EngineError {
     }
 }
 
-/// Why a request was refused, from the engine's short reason.
 fn invalid(reason: &str) -> String {
     match reason {
         "already in a call" => tr("You're already in a call."),
@@ -133,13 +124,13 @@ fn invalid(reason: &str) -> String {
     }
 }
 
+// ---- Tests ----
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn every_reason_has_its_own_words() {
-        // Reasons the engine gives that people may see, each with a sentence of its own.
         for reason in [
             "already in a call",
             "calls not allowed",

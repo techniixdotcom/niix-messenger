@@ -17,8 +17,6 @@ finish-args:
 build-options:
   append-path: /usr/lib/sdk/rust-stable/bin
 modules:
-  # The Signal protocol's build compiles Protocol Buffers definitions, which takes protoc. It is
-  # built from source here and left out of the app.
   - name: protoc
     buildsystem: cmake-ninja
     config-opts:
@@ -37,7 +35,6 @@ modules:
   - name: niix
     buildsystem: simple
     build-options:
-      # Cargo fetches the crates (each checked against Cargo.lock) while building.
       build-args:
         - --share=network
       env:
@@ -61,8 +58,6 @@ modules:
     sources:
       - type: dir
         path: ../..
-        # The Linux app reads the phone app's texts and fonts, so android/ comes along, without
-        # anything the Android build leaves there.
         skip:
           - target
           - android/.gradle

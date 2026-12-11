@@ -44,9 +44,7 @@
     <string name="console_incorrect">codice errato</string>
     <string name="step_setup_passcode">derivazione della chiave dal codice (Argon2id, 64 MiB) e creazione del database cifrato</string>
     <string name="step_setup_device">creazione del database cifrato</string>
-    <string name="step_profile">salvataggio del profilo</string>
     <string name="step_duress">impostazione del codice di emergenza (Argon2id)</string>
-    <string name="step_keys">generazione delle chiavi di identità e delle prekey Kyber-1024</string>
     <string name="step_ready">fatto; Tor si connette in background</string>
     <string name="step_unlock">derivazione della chiave (Argon2id, 64 MiB) e apertura del database</string>
     <string name="step_open">apertura del database cifrato</string>
@@ -57,7 +55,6 @@
     <string name="hint_duress_optional">Codice di emergenza (facoltativo)</string>
     <string name="duress_invalid">Il codice di emergenza deve avere almeno 6 cifre ed essere diverso dal tuo codice</string>
     <string name="no_messages">Ancora nessun messaggio</string>
-    <string name="message_deleted">Questo messaggio è stato eliminato</string>
     <string name="attachment_label">[Allegato]</string>
     <string name="menu_my_code">Il mio codice</string>
     <string name="menu_block">Blocca contatto</string>
@@ -109,7 +106,6 @@
     <string name="setting_remote_wipe_on">Attiva. %1$d contatto/i designato/i possono cancellare questo dispositivo.</string>
     <string name="remote_wipe_title">Cancellazione remota</string>
     <string name="remote_wipe_explain">Se attiva, un contatto che designi può cancellare questo dispositivo da remoto.\n\nSolo i contatti che designi possono farlo, e vengono avvisati quando li designi. La revoca ha effetto immediato.\n\nNon viene mai rimandato indietro nulla, quindi chi invia non può sapere se ha funzionato, né se questo dispositivo esiste.</string>
-    <string name="remote_wipe_enable">Attiva</string>
     <string name="remote_wipe_disable">Disattiva</string>
     <string name="toast_verify_no_identity">Non è ancora possibile verificare. Scambia prima un messaggio con questo contatto.</string>
     <string name="remote_wipe_about">Come funziona…</string>
@@ -118,7 +114,6 @@
     <string name="remote_wipe_send_body">A %1$s verrà chiesto di cancellare tutto dal proprio dispositivo.\n\nNon si può annullare e non riceverai alcuna conferma: un dispositivo cancellato sembra esattamente uno spento.</string>
     <string name="remote_wipe_send_confirm">Invia richiesta di cancellazione</string>
     <string name="remote_wipe_sent">Richiesta inviata. Per scelta non c\'è conferma.</string>
-    <string name="remote_wipe_no_identity">Scambia prima un messaggio con questo contatto, così il permesso può essere legato alla sua identità.</string>
     <string name="remote_wipe_nominate">Designa un contatto…</string>
     <string name="remote_wipe_manage">Contatti designati…</string>
     <string name="remote_wipe_none_nominated">Ancora nessun contatto designato</string>
@@ -271,7 +266,6 @@
     <string name="group_add_members">Aggiungi membri</string>
     <string name="group_promote">Nomina admin</string>
     <string name="group_remove">Rimuovi dal gruppo</string>
-    <string name="group_not_admin">Solo gli admin del gruppo possono farlo</string>
     <string name="group_no_candidates">Nessun altro contatto da aggiungere</string>
     <string name="group_leave">Esci dal gruppo</string>
     <string name="group_leave_desc">Rimuovi questo gruppo e i suoi messaggi da questo dispositivo</string>
@@ -312,15 +306,6 @@
     <string name="enable_passcode_title">Imposta un codice</string>
     <string name="error_unknown">Errore sconosciuto</string>
     <string name="update_no_changelog">(nessuna nota di rilascio)</string>
-    <string name="install_err_missing">L\'aggiornamento scaricato manca o è vuoto.</string>
-    <string name="install_err_start">Impossibile avviare l\'installazione: %1$s</string>
-    <string name="install_cancelled">Installazione annullata.</string>
-    <string name="install_blocked">Android ha bloccato l\'installazione%1$s. Su alcuni telefoni devi consentire a questa app di installare app sconosciute, in Impostazioni › App › Accesso speciale.</string>
-    <string name="install_conflict">Questo aggiornamento è in conflitto con la versione installata%1$s. Di solito significa che è stato firmato con una chiave diversa da quella dell\'app su questo dispositivo, cosa che Android non accetta mai come aggiornamento. Esporta prima un backup dalle Impostazioni, poi disinstalla e reinstalla; dopo, gli aggiornamenti funzioneranno.</string>
-    <string name="install_incompatible">Questo aggiornamento non è compatibile con questo dispositivo%1$s.</string>
-    <string name="install_invalid">Android ha rifiutato il file di aggiornamento come non valido%1$s. Se il numero di versione non è più alto di quello installato, di solito è questa la causa.</string>
-    <string name="install_storage">Spazio libero insufficiente per installare l\'aggiornamento%1$s.</string>
-    <string name="install_failed">Installazione non riuscita (codice %1$d)%2$s.</string>
     <string name="onboarding_link">Collega a un account esistente</string>
     <string name="link_title">Collega questo dispositivo</string>
     <string name="link_waiting_network">Connessione a Tor…</string>
@@ -341,7 +326,6 @@
     <string name="devices_linked">Dispositivo collegato</string>
     <string name="devices_not_link_code">Non è un codice di collegamento. Scansiona il codice mostrato sul nuovo dispositivo.</string>
     <string name="devices_too_many">Questo account è già su %1$d dispositivi</string>
-    <string name="devices_unreachable">Impossibile raggiungere il nuovo dispositivo. Tieni il codice sullo schermo e riprova.</string>
     <string name="scan_link_prompt">Scansiona il codice sul nuovo dispositivo</string>
     <string name="devices_join">Collega questo dispositivo a un altro account</string>
     <string-array name="decoy_names">
@@ -399,7 +383,6 @@
     <string name="stopped_notice_dismiss">Non ora</string>
     <string name="setting_announce_online">Avvisa i contatti quando torno online</string>
     <string name="setting_announce_online_desc">Dopo la riconnessione i tuoi contatti ricevono un messaggio minuscolo, così i loro telefoni inviano subito ciò che ti aspettava. Disattivato di default: fa sapere loro quando torni online.</string>
-    <string name="install_samsung_auto_blocker">Sui telefoni Samsung di solito è il Blocco automatico, che consente solo app da Galaxy Store e Play Store. Disattivalo in Impostazioni › Sicurezza e privacy › Blocco automatico, aggiorna e poi riattivalo se vuoi.</string>
     <string name="inactivity_wipe_after">Dopo %1$s senza uso</string>
     <plurals name="duration_days">
         <item quantity="one">%1$d giorno</item>
@@ -430,7 +413,6 @@
     <string name="attachment_kind_audio">audio</string>
     <string name="certificate_unknown">sconosciuto</string>
 
-    <!-- Voice calls -->
     <string name="menu_voice_call">Chiamata vocale</string>
     <string name="menu_calls_allow">Consenti chiamate vocali</string>
     <string name="menu_calls_stop">Non consentire più le chiamate vocali</string>
@@ -440,11 +422,9 @@
     <string name="calls_allowed_toast">Chiamate consentite. Saranno possibili quando anche l’altra persona le consentirà.</string>
     <string name="calls_stopped_toast">Chiamate disattivate</string>
     <string name="calls_need_verification">Le chiamate vocali sono possibili solo con i contatti di cui hai verificato il numero di sicurezza. Verificalo prima insieme.</string>
-    <string name="calls_waiting">%1$s non ha ancora consentito le chiamate con te</string>
     <string name="calls_unavailable">Le chiamate non sono ancora possibili in questa chat</string>
     <string name="call_status_calling">Chiamata in corso…</string>
     <string name="call_status_incoming">Chiamata in arrivo</string>
-    <string name="call_status_connecting">Connessione…</string>
     <string name="call_ended">Chiamata terminata</string>
     <string name="call_declined">Rifiutata</string>
     <string name="call_busy">Occupato</string>
@@ -467,10 +447,8 @@
     <string name="call_safety_hint">Leggetevelo a vicenda. Se coincide, non c’è nessuno in mezzo.</string>
     <string name="call_hidden_name">Chiamata NiiX</string>
     <string name="notif_calls_channel">Chiamate</string>
-    <string name="notif_call_ongoing_channel">Chiamata in corso</string>
     <string name="notif_incoming_call">Chiamata in arrivo</string>
     <string name="notif_missed_call">Chiamata persa</string>
-    <string name="notif_call_in_progress">Chiamata in corso</string>
     <string name="call_ring_title">Fai squillare bene le chiamate</string>
     <string name="call_ring_full_screen">Perché una chiamata resti sullo schermo finché non rispondi o la rifiuti, NiiX ha bisogno del permesso per mostrare notifiche a schermo intero. Senza, Android nasconde una chiamata in arrivo dopo qualche secondo, anche se continua a squillare nell’area notifiche.\n\nNella schermata successiva, attiva le notifiche a schermo intero per NiiX.</string>
     <string name="call_ring_notifications_off">Le notifiche di NiiX sono disattivate, quindi le chiamate in arrivo non possono squillare. Attivale per poter rispondere alle chiamate.</string>

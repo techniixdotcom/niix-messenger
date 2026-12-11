@@ -1,19 +1,6 @@
-//! Translations, shared by both apps.
-//!
-//! Text is written in English in the code, wrapped in [`tr`], [`trf`] or [`trn`]; the English
-//! is the key. Each other language has a catalog, `locales/<code>.json`, built into the app,
-//! mapping the English to its translation. Anything a catalog lacks shows in English, so a
-//! missing translation can never break a screen. A test reads both apps' source code and checks
-//! that every catalog has every text, with the same `{placeholders}`.
-//!
-//! Placeholders are written `{name}` and filled with [`trf`]. Counts use [`trn`], which picks the
-//! right plural form for the language (Arabic has six, Russian three, Chinese one) and fills
-//! `{count}`.
-
 use std::collections::HashMap;
 use std::sync::{Arc, PoisonError, RwLock};
 
-/// The languages NiiX speaks: code, and the language's name in itself.
 pub const LANGUAGES: [(&str, &str); 12] = [
     ("en", "English"),
     ("de", "Deutsch"),
@@ -29,7 +16,6 @@ pub const LANGUAGES: [(&str, &str); 12] = [
     ("ko", "한국어"),
 ];
 
-/// The catalogs, built into the app. English has none: it is the key.
 const CATALOGS: [(&str, &str); 11] = [
     ("de", include_str!("../locales/de.json")),
     ("fr", include_str!("../locales/fr.json")),
@@ -47,24 +33,19 @@ const CATALOGS: [(&str, &str); 11] = [
 #[derive(Debug, Clone)]
 enum Entry {
     Text(String),
-    /// Plural forms by CLDR category: zero, one, two, few, many, other.
     Plural(HashMap<String, String>),
 }
 
-/// One language's translations.
 #[derive(Debug, Clone)]
 pub struct Catalog {
     language: &'static str,
     entries: HashMap<String, Entry>,
 }
 
+// ---- Catalog ----
 impl Catalog {
-    /// The catalog for `code`, one of [`LANGUAGES`]; English for anything else.
     pub fn load(code: &str) -> Self {
-        let Some((language, _)) = LANGUAGES.iter().find(|(c, _)| *c == code) else {
-            return Self::english();
-        };
-        let Some((_, json)) = CATALOGS.iter().find(|(c, _)| c == language) else {
+        let Some((language, json)) = CATALOGS.iter().find(|(c, _)| *c == code) else {
             return Self::english();
         };
         match parse(json) {
@@ -73,22 +54,18 @@ impl Catalog {
         }
     }
 
-    /// No translations: the English in the code.
     pub fn english() -> Self {
         Self { language: "en", entries: HashMap::new() }
     }
 
-    /// The language's code.
     pub fn language(&self) -> &'static str {
         self.language
     }
 
-    /// True for languages written right to left.
     pub fn is_rtl(&self) -> bool {
         matches!(self.language, "ar" | "fa")
     }
 
-    /// `english` in this language.
     pub fn text(&self, english: &str) -> String {
         match self.entries.get(english) {
             Some(Entry::Text(text)) => text.clone(),
@@ -96,13 +73,10 @@ impl Catalog {
         }
     }
 
-    /// `english` in this language, with each `{name}` filled from `args`.
     pub fn format(&self, english: &str, args: &[(&str, &str)]) -> String {
         fill(&self.text(english), args)
     }
 
-    /// The form of `one`/`other` for `count` in this language, with `{count}` and `args` filled.
-    /// `other` is the key in the catalogs.
     pub fn plural(&self, one: &str, other: &str, count: u64, args: &[(&str, &str)]) -> String {
         let number = count.to_string();
         let mut all: Vec<(&str, &str)> = vec![("count", number.as_str())];
@@ -119,7 +93,6 @@ impl Catalog {
         fill(&form, &all)
     }
 
-    /// The English keys this catalog has, for the tests.
     #[cfg(test)]
     fn keys(&self) -> impl Iterator<Item = &String> {
         self.entries.keys()
@@ -144,7 +117,6 @@ fn parse(json: &str) -> Result<HashMap<String, Entry>, serde_json::Error> {
         .collect())
 }
 
-/// Replaces each `{name}` in `text` with its value. Unknown names are left as they are.
 fn fill(text: &str, args: &[(&str, &str)]) -> String {
     let mut out = text.to_owned();
     for (name, value) in args {
@@ -153,7 +125,6 @@ fn fill(text: &str, args: &[(&str, &str)]) -> String {
     out
 }
 
-/// The CLDR plural category of a whole number `n` in `language`.
 pub fn plural_category(language: &str, n: u64) -> &'static str {
     match language {
         "zh" | "ja" | "ko" | "th" => "other",
@@ -195,8 +166,8 @@ pub fn plural_category(language: &str, n: u64) -> &'static str {
     }
 }
 
-/// The categories each language uses, which its catalog must give.
-pub fn plural_categories(language: &str) -> &'static [&'static str] {
+#[cfg(test)]
+fn plural_categories(language: &str) -> &'static [&'static str] {
     match language {
         "zh" | "ja" | "ko" | "th" => &["other"],
         "ru" => &["one", "few", "many", "other"],
@@ -205,10 +176,11 @@ pub fn plural_categories(language: &str) -> &'static [&'static str] {
     }
 }
 
-/// Which language to use: `chosen` if it is one of [`LANGUAGES`], or else the first of the
-/// system's languages (`de_DE.UTF-8`, `pt-BR`, `zh-Hans-CN`…) that NiiX speaks, or else English.
+pub fn known(code: &str) -> Option<&'static str> {
+    LANGUAGES.iter().map(|(c, _)| *c).find(|c| *c == code)
+}
+
 pub fn choose(chosen: Option<&str>, system: &[String]) -> &'static str {
-    let known = |code: &str| LANGUAGES.iter().map(|(c, _)| *c).find(|c| *c == code);
     if let Some(code) = chosen.and_then(known) {
         return code;
     }
@@ -224,32 +196,27 @@ pub fn choose(chosen: Option<&str>, system: &[String]) -> &'static str {
 
 static CURRENT: RwLock<Option<Arc<Catalog>>> = RwLock::new(None);
 
-/// Makes `catalog` the one [`tr`], [`trf`] and [`trn`] use.
 pub fn set_current(catalog: Catalog) {
     *CURRENT.write().unwrap_or_else(PoisonError::into_inner) = Some(Arc::new(catalog));
 }
 
-/// The catalog in use; English until [`set_current`] is called.
 pub fn current() -> Arc<Catalog> {
     CURRENT.read().unwrap_or_else(PoisonError::into_inner).clone().unwrap_or_else(|| Arc::new(Catalog::english()))
 }
 
-/// `english` in the current language.
 pub fn tr(english: &str) -> String {
     current().text(english)
 }
 
-/// `english` in the current language, with each `{name}` filled from `args`.
 pub fn trf(english: &str, args: &[(&str, &str)]) -> String {
     current().format(english, args)
 }
 
-/// The right form of `one`/`other` for `count` in the current language, `{count}` and `args`
-/// filled.
 pub fn trn(one: &str, other: &str, count: u64, args: &[(&str, &str)]) -> String {
     current().plural(one, other, count, args)
 }
 
+// ---- Tests ----
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::indexing_slicing, clippy::arithmetic_side_effects, clippy::panic)]
 mod tests {
@@ -257,7 +224,6 @@ mod tests {
     use std::collections::BTreeSet;
     use std::path::{Path, PathBuf};
 
-    /// A text to translate, found in the source.
     #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
     enum Found {
         Text(String),
@@ -287,7 +253,6 @@ mod tests {
         files
     }
 
-    /// Reads a string literal starting at the opening quote; returns it and where it ends.
     fn literal(text: &[char], start: usize, kotlin: bool) -> Option<(String, usize)> {
         if text.get(start) != Some(&'"') {
             return None;
@@ -304,7 +269,6 @@ mod tests {
                         't' => out.push('\t'),
                         '"' | '\\' | '\'' | '$' => out.push(next),
                         '\n' if !kotlin => {
-                            // Rust's line continuation: the newline and the next line's indent go.
                             i += 2;
                             while text.get(i).is_some_and(|c| *c == ' ' || *c == '\t') {
                                 i += 1;
@@ -348,7 +312,6 @@ mod tests {
                 Some(name) if word_start => {
                     let open = skip_space(&text, i + name.len());
                     let Some((first, end)) = literal(&text, open, kotlin) else {
-                        // A call with a variable, like `tr(problem)`, is checked elsewhere.
                         i += name.len();
                         continue;
                     };
@@ -389,8 +352,6 @@ mod tests {
         names
     }
 
-    /// Writes every text to translate to `$NIIX_I18N_DUMP` as JSON, for translators. Run with
-    /// `NIIX_I18N_DUMP=texts.json cargo test -p niix-app dump_texts -- --ignored`.
     #[test]
     #[ignore = "a tool, not a check"]
     fn dump_texts() {
@@ -455,7 +416,6 @@ mod tests {
                                 match forms.get(*category) {
                                     Some(t) => {
                                         let mut names = placeholders(t);
-                                        // A form for one number may spell it out.
                                         names.remove("count");
                                         if names != wanted_names {
                                             problems

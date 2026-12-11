@@ -1,8 +1,3 @@
-//! The app's themes, the same six as on the phone and with the same colours, and its typeface,
-//! JetBrains Mono. The choice is kept in a file of its own, outside the encrypted database,
-//! because the lock screen needs it before anything is unlocked, and it survives a wipe: a duress
-//! wipe that turned the app pink again would show that something had happened.
-
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 
@@ -10,14 +5,10 @@ use gtk::gdk;
 
 use crate::res::s;
 
-/// One of the six themes.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct NiixTheme {
-    /// How it is saved.
     pub key: &'static str,
-    /// Its name's text.
     pub label: &'static str,
-    /// True for the one light theme.
     pub is_light: bool,
     bg: &'static str,
     surface: &'static str,
@@ -26,7 +17,6 @@ pub struct NiixTheme {
     on_surface: &'static str,
     muted: &'static str,
     faint: &'static str,
-    /// Its colour.
     pub primary: &'static str,
     on_primary: &'static str,
     accent_light: &'static str,
@@ -35,7 +25,6 @@ pub struct NiixTheme {
     danger: &'static str,
 }
 
-/// The themes, in the order the settings show them.
 pub const THEMES: [NiixTheme; 6] = [
     PINK,
     theme("green", "theme_green", false, "#00F782", "#000000", "#5CFFAE", 0.16, 0.35),
@@ -62,10 +51,8 @@ pub const THEMES: [NiixTheme; 6] = [
     theme("dark", "theme_dark", false, "#FFFFFF", "#000000", "#D6D6DE", 0.14, 0.35),
 ];
 
-/// The theme NiiX starts with.
 const PINK: NiixTheme = theme("pink", "theme_pink", false, "#FF0A6C", "#FFFFFF", "#FF4D94", 0.16, 0.35);
 
-/// A dark theme in one colour.
 #[allow(clippy::too_many_arguments)]
 const fn theme(
     key: &'static str,
@@ -97,13 +84,12 @@ const fn theme(
     }
 }
 
+// ---- NiixTheme ----
 impl NiixTheme {
-    /// The CSS class of this theme's swatch in Settings.
     pub fn swatch_class(&self) -> String {
         format!("theme-swatch-{}", self.key.replace('_', "-"))
     }
 
-    /// What it is called.
     pub fn name(&self) -> String {
         s(self.label)
     }
@@ -117,7 +103,6 @@ thread_local! {
     static PROVIDERS: RefCell<Vec<gtk::CssProvider>> = const { RefCell::new(Vec::new()) };
 }
 
-/// The theme in use.
 pub fn current() -> NiixTheme {
     CURRENT.with(Cell::get)
 }
@@ -165,11 +150,9 @@ window, label, entry, textview, button, row {{ font-family: \"JetBrains Mono\", 
 .bubble {{ border-radius: 14px; padding: 8px 12px; }}
 .bubble.incoming {{ background-color: {surface}; }}
 .bubble.outgoing {{ background-color: alpha({primary}, {tint}); }}
-.bubble.system {{ background-color: transparent; color: {muted}; }}
 .bubble-meta {{ font-size: 8pt; color: {faint}; }}
 .bubble-sender {{ font-size: 9pt; font-weight: 700; color: {accent_light}; }}
 .bubble-quote {{ border-left: 3px solid {primary}; padding-left: 8px; color: {muted}; font-size: 9pt; }}
-.hidden-message {{ color: {faint}; font-style: italic; }}
 .composer {{ padding: 6px; }}
 .composer textview {{ background: transparent; }}
 .composer-frame {{ border-radius: 18px; background-color: {surface}; padding: 6px 10px; border: 1px solid alpha({primary}, {edge}); }}
@@ -193,7 +176,6 @@ window, label, entry, textview, button, row {{ font-family: \"JetBrains Mono\", 
     sheet
 }
 
-/// libadwaita 1.6 and later read colours from CSS variables, which GTK before 4.16 can't parse.
 fn variables(t: &NiixTheme) -> String {
     let NiixTheme {
         bg, surface, surface_variant, raised, on_surface, primary, on_primary, accent_light, danger, ..
@@ -223,7 +205,6 @@ fn variables(t: &NiixTheme) -> String {
     )
 }
 
-/// Once, when GTK has started: the saved theme and the icon.
 pub fn apply(data_dir: &Path) {
     let file = data_dir.join(THEME_FILE);
     let saved = std::fs::read_to_string(&file).ok().map(|t| t.trim().to_owned());
@@ -234,7 +215,6 @@ pub fn apply(data_dir: &Path) {
     restyle();
 }
 
-/// Saves `theme` and restyles everything that's open, at once.
 pub fn select(theme: NiixTheme) {
     if theme == current() {
         return;
@@ -267,7 +247,6 @@ fn restyle() {
             provider
         })
         .collect();
-    // The new sheets go on before the old come off, so nothing is drawn unstyled in between.
     PROVIDERS.with(|p| {
         let mut providers = p.borrow_mut();
         for old in providers.drain(..) {
@@ -277,6 +256,7 @@ fn restyle() {
     });
 }
 
+// ---- Tests ----
 #[cfg(test)]
 mod tests {
     use super::*;

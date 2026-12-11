@@ -1,15 +1,3 @@
-//! Attachments on disk.
-//!
-//! A file is encrypted once, with a key of its own, when it is attached. That ciphertext is what
-//! is kept on the sender's disk, what travels, and what is kept on the receiver's disk: nothing
-//! is ever re-encrypted, and no attachment exists anywhere in the clear except while it is being
-//! shown. The key travels inside the (Signal-encrypted) message; the ciphertext travels beside
-//! it, named by its SHA-256, so the receiver knows it got exactly the bytes the message meant.
-//!
-//! The encryption is XChaCha20-Poly1305 over 64 KiB chunks. Each chunk's nonce carries its
-//! number and whether it is the last, so chunks can't be reordered, dropped or cut off the end
-//! without the decryption failing.
-
 use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
@@ -21,56 +9,42 @@ use sha2::{Digest, Sha256};
 
 use crate::random;
 
-/// Length of a file key.
 pub const KEY_LEN: usize = 32;
-/// Length of a ciphertext's name.
 pub const DIGEST_LEN: usize = 32;
 const CHUNK: usize = 64 * 1024;
 const TAG: usize = 16;
 const PARTIAL: &str = "part";
 
-/// What can go wrong with a stored attachment.
 #[derive(Debug, thiserror::Error)]
 pub enum BlobError {
-    /// The ciphertext isn't what its name says, or doesn't decrypt with its key: damaged or
-    /// tampered with.
     #[error("the attachment is damaged")]
     Damaged,
-    /// The file isn't there (not received yet, or already deleted).
     #[error("the attachment isn't on this device")]
     Missing,
-    /// Reading or writing failed.
     #[error("storage error: {0}")]
     Io(#[from] io::Error),
 }
 
-/// What sealing a file produced.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SealedBlob {
-    /// The key it was encrypted with.
     pub key: [u8; KEY_LEN],
-    /// The SHA-256 of the ciphertext: its name on disk and on the wire.
     pub digest: [u8; DIGEST_LEN],
-    /// The size of the original.
     pub plain_size: u64,
-    /// The size of the ciphertext.
     pub cipher_size: u64,
 }
 
-/// The size a file of `plain_size` bytes has once sealed.
 pub fn cipher_size(plain_size: u64) -> u64 {
     let chunks = plain_size.div_ceil(CHUNK as u64).max(1);
     plain_size.saturating_add(chunks.saturating_mul(TAG as u64))
 }
 
-/// The directory attachments are kept in.
 #[derive(Debug, Clone)]
 pub struct BlobStore {
     dir: PathBuf,
 }
 
+// ---- BlobStore ----
 impl BlobStore {
-    /// The store in `dir`, which is created, private to this user, if it isn't there.
     pub fn new(dir: &Path) -> io::Result<Self> {
         fs::create_dir_all(dir)?;
         #[cfg(unix)]
@@ -81,7 +55,6 @@ impl BlobStore {
         Ok(Self { dir: dir.to_path_buf() })
     }
 
-    /// Where the store keeps its files.
     pub fn dir(&self) -> &Path {
         &self.dir
     }
@@ -94,8 +67,6 @@ impl BlobStore {
         self.path(digest).with_extension(PARTIAL)
     }
 
-    /// Encrypts everything `source` yields, under a new key, into the store. Stops with an error
-    /// if the source is longer than `max_plain` bytes.
     pub fn seal(&self, source: &mut impl Read, max_plain: u64) -> Result<SealedBlob, BlobError> {
         let key: [u8; KEY_LEN] = random::array().map_err(|e| io::Error::other(e.to_string()))?;
         let cipher = XChaCha20Poly1305::new_from_slice(&key).map_err(|_| BlobError::Damaged)?;
@@ -134,8 +105,6 @@ impl BlobStore {
         outcome
     }
 
-    /// Decrypts a stored attachment into `out`. Returns how many bytes were written. Nothing
-    /// that fails authentication is ever written.
     pub fn open(&self, digest: &[u8; DIGEST_LEN], key: &[u8; KEY_LEN], out: &mut impl Write) -> Result<u64, BlobError> {
         let mut file = match File::open(self.path(digest)) {
             Ok(file) => file,
@@ -159,12 +128,10 @@ impl BlobStore {
         }
     }
 
-    /// True if the whole ciphertext is in the store.
     pub fn has(&self, digest: &[u8; DIGEST_LEN]) -> bool {
         self.path(digest).is_file()
     }
 
-    /// Reads up to `len` bytes of a stored ciphertext from `offset`, for sending.
     pub fn read_at(&self, digest: &[u8; DIGEST_LEN], offset: u64, len: usize) -> Result<Vec<u8>, BlobError> {
         let mut file = match File::open(self.path(digest)) {
             Ok(file) => file,
@@ -175,13 +142,10 @@ impl BlobStore {
         Ok(read_chunk(&mut file, len)?)
     }
 
-    /// How much of an incoming ciphertext has arrived so far.
     pub fn partial_len(&self, digest: &[u8; DIGEST_LEN]) -> u64 {
         fs::metadata(self.partial_path(digest)).map(|m| m.len()).unwrap_or(0)
     }
 
-    /// Adds `data` to an incoming ciphertext at `offset`, which must be exactly where it ends:
-    /// anything else means sender and receiver disagree, and nothing is written.
     pub fn append_partial(&self, digest: &[u8; DIGEST_LEN], offset: u64, data: &[u8]) -> Result<(), BlobError> {
         let path = self.partial_path(digest);
         let mut file = if offset == 0 { private_file(&path)? } else { OpenOptions::new().append(true).open(&path)? };
@@ -192,8 +156,6 @@ impl BlobStore {
         Ok(())
     }
 
-    /// Finishes an incoming ciphertext: if it has the expected size and hashes to its name it
-    /// becomes a stored attachment; otherwise what arrived is thrown away.
     pub fn finish_partial(&self, digest: &[u8; DIGEST_LEN], expected_size: u64) -> Result<(), BlobError> {
         let path = self.partial_path(digest);
         let verified = (|| {
@@ -222,13 +184,10 @@ impl BlobStore {
         }
     }
 
-    /// Throws away what has arrived of an incoming ciphertext.
     pub fn discard_partial(&self, digest: &[u8; DIGEST_LEN]) {
         let _ = fs::remove_file(self.partial_path(digest));
     }
 
-    /// Deletes everything in the store that isn't in `keep`: the files of messages that have
-    /// been deleted or have disappeared. Returns how many files went.
     pub fn collect_garbage(&self, keep: &HashSet<[u8; DIGEST_LEN]>) -> io::Result<usize> {
         let mut removed = 0usize;
         for entry in fs::read_dir(&self.dir)? {
@@ -247,7 +206,6 @@ impl BlobStore {
     }
 }
 
-/// A new file only this user can read.
 fn private_file(path: &Path) -> io::Result<File> {
     let mut options = OpenOptions::new();
     options.write(true).create(true).truncate(true);
@@ -259,15 +217,12 @@ fn private_file(path: &Path) -> io::Result<File> {
     options.open(path)
 }
 
-/// Reads up to `len` bytes, fewer only at the end of the source.
 fn read_chunk(source: &mut impl Read, len: usize) -> io::Result<Vec<u8>> {
     let mut chunk = Vec::with_capacity(len);
     source.take(len as u64).read_to_end(&mut chunk)?;
     Ok(chunk)
 }
 
-/// The nonce of chunk `index`. The key is used for one file only, so a counter is enough; the
-/// flag makes the last chunk different from every other, so a file can't be cut short.
 fn nonce(index: u64, last: bool) -> XNonce {
     let mut bytes = [0u8; 24];
     if let Some(flag) = bytes.get_mut(15) {
@@ -279,6 +234,7 @@ fn nonce(index: u64, last: bool) -> XNonce {
     XNonce::from(bytes)
 }
 
+// ---- Tests ----
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::indexing_slicing)]
 mod tests {
@@ -318,7 +274,6 @@ mod tests {
         assert!(matches!(store.open(&sealed.digest, &[0; 32], &mut sink), Err(BlobError::Damaged)));
         assert!(matches!(store.open(&[1; 32], &sealed.key, &mut sink), Err(BlobError::Missing)));
 
-        // A flipped bit, a missing tail, and two chunks swapped all fail.
         let mut flipped = on_disk.clone();
         flipped[CHUNK + 100] ^= 1;
         let truncated = on_disk[..CHUNK + TAG].to_vec();
@@ -346,14 +301,12 @@ mod tests {
         let plain: Vec<u8> = (0..200_000).map(|i| (i % 199) as u8).collect();
         let sealed = sender.seal(&mut plain.as_slice(), u64::MAX).unwrap();
 
-        // A piece at the wrong place is refused and changes nothing.
         let first = sender.read_at(&sealed.digest, 0, 50_000).unwrap();
         receiver.append_partial(&sealed.digest, 0, &first).unwrap();
         assert!(matches!(receiver.append_partial(&sealed.digest, 7, &first), Err(BlobError::Damaged)));
         assert_eq!(receiver.partial_len(&sealed.digest), 50_000);
         receiver.discard_partial(&sealed.digest);
         let mut offset = 0u64;
-        // Start again properly, resuming half-way as after a dropped connection.
         loop {
             assert_eq!(receiver.partial_len(&sealed.digest), offset);
             let piece = sender.read_at(&sealed.digest, offset, 50_000).unwrap();
@@ -369,7 +322,6 @@ mod tests {
         receiver.open(&sealed.digest, &sealed.key, &mut out).unwrap();
         assert_eq!(out, plain);
 
-        // Bytes that don't hash to the name never become an attachment.
         receiver.append_partial(&[9; 32], 0, b"not what was promised").unwrap();
         assert!(matches!(receiver.finish_partial(&[9; 32], 21), Err(BlobError::Damaged)));
         assert!(!receiver.has(&[9; 32]));

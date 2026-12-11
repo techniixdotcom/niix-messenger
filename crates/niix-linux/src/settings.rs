@@ -1,5 +1,3 @@
-//! Settings, grouped as on the phone, with the desktop's own options where they belong.
-
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -19,12 +17,10 @@ use niix_app::i18n::tr;
 use crate::dialogs::{ask_secret, ask_text, choose};
 use crate::res::{plural, s, sf};
 use crate::shell::{MIN_PASSCODE_LENGTH, Shell};
-use crate::ui::{confirm, flag, inform, margins, set_flag, toast, vbox, wrapping_label};
+use crate::ui::{confirm, flag, inform, margins, set_flag, toast, toast_failed, vbox, wrapping_label};
 
-/// The choices for "wipe if not used", in hours; 0 is never.
 const WIPE_HOURS: [u32; 11] = [0, 3, 6, 12, 24, 48, 72, 96, 120, 144, 168];
 
-/// Shows a subpage's contents again, once it is built.
 type Reload = Rc<std::cell::RefCell<Option<Rc<dyn Fn()>>>>;
 type Opener = fn(&Rc<Settings>);
 
@@ -37,7 +33,6 @@ struct Settings {
     name_row: adw::ActionRow,
 }
 
-/// Opens the settings over `parent`.
 pub fn present(shell: &Rc<Shell>, parent: &impl IsA<gtk::Widget>) {
     let Some(engine) = shell.app.engine() else { return };
     let dialog = adw::PreferencesDialog::builder().title(s("action_settings")).search_enabled(true).build();
@@ -98,7 +93,6 @@ fn wipe_duration(hours: u32) -> String {
     }
 }
 
-/// A subpage with a header bar and a preferences page in it.
 fn subpage(dialog: &adw::PreferencesDialog, title: &str) -> adw::PreferencesPage {
     let page = adw::PreferencesPage::new();
     let view = adw::ToolbarView::new();
@@ -108,19 +102,18 @@ fn subpage(dialog: &adw::PreferencesDialog, title: &str) -> adw::PreferencesPage
     page
 }
 
+// ---- Settings ----
 impl Settings {
-    fn window(&self) -> Option<gtk::Window> {
-        Some(self.shell.window.clone().upcast())
+    fn window(&self) -> gtk::Window {
+        self.shell.window.clone().upcast()
     }
 
-    /// Changes the preferences with `change` and saves them.
     fn change_prefs(&self, change: impl FnOnce(&mut Prefs)) -> bool {
         let mut prefs = self.app.prefs();
         change(&mut prefs);
         self.app.set_prefs(&prefs).is_ok()
     }
 
-    /// A switch over one of the preferences.
     fn prefs_switch(
         self: &Rc<Self>,
         title: &str,
@@ -140,7 +133,6 @@ impl Settings {
         row
     }
 
-    /// A switch over one of the engine's settings.
     fn engine_switch(
         self: &Rc<Self>,
         title: &str,
@@ -156,7 +148,7 @@ impl Settings {
                 return;
             }
             if let Err(problem) = set(&settings.engine, row.is_active()) {
-                toast(&sf("toast_failed", &[&problem.describe()]));
+                toast_failed(&problem.describe());
                 settings.revert(row, !row.is_active());
             }
         });
@@ -247,7 +239,7 @@ impl Settings {
             .build();
         let settings = Rc::clone(self);
         glib::spawn_future_local(async move {
-            let Ok(file) = chooser.open_future(settings.window().as_ref()).await else { return };
+            let Ok(file) = chooser.open_future(Some(&settings.window())).await else { return };
             let Some(path) = file.path() else { return };
             let engine = settings.engine.clone();
             let shown = crate::crop::adjust(Some(&settings.dialog), &path, move |bytes| {
@@ -255,7 +247,7 @@ impl Settings {
                 toast(&if ok { s("toast_profile_updated") } else { sf("toast_failed", &[&""]) });
             });
             if !shown {
-                toast(&sf("toast_failed", &[&""]));
+                toast_failed(&"");
             }
         });
     }
@@ -276,12 +268,11 @@ impl Settings {
             }
             match settings.engine.set_picture(None) {
                 Ok(()) => toast(&s("toast_profile_updated")),
-                Err(problem) => toast(&sf("toast_failed", &[&problem.describe()])),
+                Err(problem) => toast_failed(&problem.describe()),
             }
         });
     }
 
-    /// One row per theme, as on the phone: a swatch of its background ringed in its colour.
     fn theme_page(self: &Rc<Self>) -> adw::PreferencesPage {
         let page = page(&s("settings_cat_theme"), "applications-graphics-symbolic");
         let g = group(None, None);
@@ -315,8 +306,6 @@ impl Settings {
         page
     }
 
-    /// The language: the system's, or one chosen here. Windows are built in one language, so
-    /// the change shows when NiiX next starts.
     fn language_group(self: &Rc<Self>) -> adw::PreferencesGroup {
         let g = group(None, None);
         let mut names = vec![tr("System default")];
@@ -456,14 +445,14 @@ impl Settings {
                     }
                     settings.dialog.pop_subpage();
                 }
-                Err(problem) => toast(&sf("toast_failed", &[&problem.describe()])),
+                Err(problem) => toast_failed(&problem.describe()),
             }
         });
         let weak = Rc::downgrade(self);
         reset.connect_clicked(move |_| {
             let Some(settings) = weak.upgrade() else { return };
             if let Err(problem) = settings.engine.set_relays(&[]) {
-                toast(&sf("toast_failed", &[&problem.describe()]));
+                toast_failed(&problem.describe());
             }
             settings.dialog.pop_subpage();
         });
@@ -523,7 +512,7 @@ impl Settings {
                     toast(&tr("Duress passcode removed."));
                     row.set_visible(false);
                 }
-                Err(problem) => toast(&sf("toast_failed", &[&problem.describe()])),
+                Err(problem) => toast_failed(&problem.describe()),
             }
         });
         lock.add(&remove_duress);
@@ -689,7 +678,6 @@ impl Settings {
             }
             let app = Arc::clone(&settings.app);
             let ok = gio::spawn_blocking(move || {
-                // A duress passcode only works with a passcode: it goes with it.
                 if app.has_duress() {
                     app.set_duress(None)?;
                 }
@@ -766,7 +754,6 @@ impl Settings {
         });
     }
 
-    /// The account's devices: which there are, linking another and removing one.
     fn devices_page(self: &Rc<Self>) {
         let page = subpage(&self.dialog, &s("setting_devices"));
         let holder = Rc::new(std::cell::RefCell::new(Vec::<adw::PreferencesGroup>::new()));
@@ -827,7 +814,7 @@ impl Settings {
                             }
                             match settings.engine.unlink_device(&address) {
                                 Ok(()) => toast(&s("devices_removed")),
-                                Err(problem) => toast(&sf("toast_failed", &[&problem.describe()])),
+                                Err(problem) => toast_failed(&problem.describe()),
                             }
                             if let Some(reload) = again.borrow().clone() {
                                 reload();
@@ -897,7 +884,7 @@ impl Settings {
         let chooser = gtk::FileDialog::builder().title(s("desktop_read_qr_image")).modal(true).build();
         let settings = Rc::clone(self);
         glib::spawn_future_local(async move {
-            let Ok(file) = chooser.open_future(settings.window().as_ref()).await else { return };
+            let Ok(file) = chooser.open_future(Some(&settings.window())).await else { return };
             let Some(path) = file.path() else { return };
             let code = gio::spawn_blocking(move || crate::qr_view::read_code(&path)).await.ok().flatten();
             match code {
@@ -907,7 +894,6 @@ impl Settings {
         });
     }
 
-    /// Blocked people, and unblocking them.
     fn blocked_page(self: &Rc<Self>) {
         let page = subpage(&self.dialog, &s("setting_blocked"));
         let holder: Rc<std::cell::RefCell<Option<adw::PreferencesGroup>>> = Rc::new(std::cell::RefCell::new(None));
@@ -949,7 +935,7 @@ impl Settings {
                         }
                         match settings.engine.set_blocked(id, false) {
                             Ok(()) => toast(&s("toast_unblocked")),
-                            Err(problem) => toast(&sf("toast_failed", &[&problem.describe()])),
+                            Err(problem) => toast_failed(&problem.describe()),
                         }
                         if let Some(reload) = again.borrow().clone() {
                             reload();
@@ -966,8 +952,6 @@ impl Settings {
         run();
     }
 
-    /// Remote wipe, as on the phone: choosing who may erase this device, revoking that, and
-    /// erasing the device of someone who chose this one.
     fn remote_wipe_page(self: &Rc<Self>) {
         let page = subpage(&self.dialog, &s("setting_remote_wipe"));
         let holder: Rc<std::cell::RefCell<Option<adw::PreferencesGroup>>> = Rc::new(std::cell::RefCell::new(None));
@@ -1001,7 +985,7 @@ impl Settings {
                     Box::new(move || {
                         match inner.engine.set_may_wipe(id, false) {
                             Ok(()) => toast(&s("remote_wipe_revoked")),
-                            Err(problem) => toast(&sf("toast_failed", &[&problem.describe()])),
+                            Err(problem) => toast_failed(&problem.describe()),
                         }
                         if let Some(reload) = again_revoke.borrow().clone() {
                             reload();
@@ -1036,10 +1020,9 @@ impl Settings {
         glib::spawn_future_local(async move {
             let Some(index) = choose(&settings.dialog, &s("remote_wipe_nominate"), "", &labels).await else { return };
             let Some(contact) = candidates.get(index) else { return };
-            // They are told straight away; until they know, they can't act on it.
             match settings.engine.set_may_wipe(contact.id, true) {
                 Ok(()) => toast(&s("remote_wipe_nominated_toast")),
-                Err(problem) => toast(&sf("toast_failed", &[&problem.describe()])),
+                Err(problem) => toast_failed(&problem.describe()),
             }
             if let Some(reload) = reload.borrow().clone() {
                 reload();
@@ -1070,10 +1053,9 @@ impl Settings {
             {
                 return;
             }
-            // "Sent", not "wiped": nothing comes back, so anything stronger would be a guess.
             match settings.engine.wipe_contact(contact.id) {
                 Ok(()) => toast(&s("remote_wipe_sent")),
-                Err(problem) => toast(&sf("toast_failed", &[&problem.describe()])),
+                Err(problem) => toast_failed(&problem.describe()),
             }
         });
     }
@@ -1114,7 +1096,7 @@ impl Settings {
             .build();
         let settings = Rc::clone(self);
         glib::spawn_future_local(async move {
-            let Ok(file) = chooser.save_future(settings.window().as_ref()).await else { return };
+            let Ok(file) = chooser.save_future(Some(&settings.window())).await else { return };
             let Some(path) = file.path() else { return };
             let Some(phrase) = ask_secret(
                 &settings.dialog,
@@ -1137,7 +1119,7 @@ impl Settings {
                 .unwrap_or_else(|_| Err(String::new()));
             match done {
                 Ok(()) => toast(&s("toast_exported")),
-                Err(problem) => toast(&sf("toast_failed", &[&problem])),
+                Err(problem) => toast_failed(&problem),
             }
         });
     }
@@ -1146,7 +1128,7 @@ impl Settings {
         let chooser = gtk::FileDialog::builder().title(s("setting_import")).modal(true).build();
         let settings = Rc::clone(self);
         glib::spawn_future_local(async move {
-            let Ok(file) = chooser.open_future(settings.window().as_ref()).await else { return };
+            let Ok(file) = chooser.open_future(Some(&settings.window())).await else { return };
             let Some(path) = file.path() else { return };
             let Some(phrase) = ask_secret(
                 &settings.dialog,
@@ -1159,8 +1141,6 @@ impl Settings {
             else {
                 return;
             };
-            // Importing replaces the account here, so it asks for the passcode the restored
-            // account opens with when this one has one.
             let passcode = if settings.app.has_passcode() {
                 let Some(code) = ask_secret(
                     &settings.dialog,
@@ -1192,10 +1172,9 @@ impl Settings {
                 Ok(()) => {
                     toast(&s("toast_imported"));
                     settings.dialog.force_close();
-                    // Everything on screen belonged to the account that was replaced.
                     settings.shell.after_unlock();
                 }
-                Err(problem) => toast(&sf("toast_failed", &[&problem])),
+                Err(problem) => toast_failed(&problem),
             }
         });
     }
@@ -1254,7 +1233,6 @@ impl Settings {
         page
     }
 
-    /// What has happened recently, kept only in memory, to read or copy into a bug report.
     fn show_diagnostics(&self) {
         let text = diagnostics_text();
         let label = gtk::Label::builder()
@@ -1288,7 +1266,6 @@ impl Settings {
     }
 
     fn donation(&self) {
-        // The address is shown whole: broken across lines with hyphens, it could be copied wrong.
         const SPOT: &str = "@@NIIX_ADDRESS@@";
         let text = niix_app::i18n::trf(
             "NiiX is free and has no funding behind it. If it is useful to you, this is the Monero address:\n\n{address}\n\nCheck the address against the one on the project page before sending anything. Nobody is asked to donate, and nothing in the app changes if you do.",
@@ -1316,13 +1293,10 @@ impl Settings {
     }
 
     fn launch_uri(&self, uri: &str) {
-        gtk::UriLauncher::new(uri).launch(self.window().as_ref(), gio::Cancellable::NONE, |_| {});
+        gtk::UriLauncher::new(uri).launch(Some(&self.window()), gio::Cancellable::NONE, |_| {});
     }
 }
 
-/// Deletes everything on this computer, after asking unless "wipe without asking" is on; with
-/// linked devices, asks whether they are erased too (yes unless unticked). `before` runs once it
-/// is certain to happen.
 pub fn wipe(shell: &Rc<Shell>, parent: &impl IsA<gtk::Widget>, before: impl Fn() + 'static) {
     let others = shell.app.engine().is_some_and(|e| e.devices().len() > 1);
     let parent: gtk::Widget = parent.clone().upcast();
@@ -1349,7 +1323,6 @@ pub fn wipe(shell: &Rc<Shell>, parent: &impl IsA<gtk::Widget>, before: impl Fn()
         before();
         let app = Arc::clone(&shell.app);
         let _ = gio::spawn_blocking(move || {
-            // Here, whatever happens to the request to the other devices.
             if !everywhere || app.wipe_everywhere().is_err() {
                 let _ = app.wipe();
             }

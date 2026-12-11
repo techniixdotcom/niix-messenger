@@ -1,7 +1,5 @@
 package app.niix.ui
 
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Intent
 import android.net.Uri
 import androidx.appcompat.app.AppCompatActivity
@@ -10,13 +8,7 @@ import app.niix.Updater
 import java.util.Locale
 import uniffi.niix_ffi.UpdateOffer
 
-/**
- * Tells the user a new version is available, with what changed, and lets them open the download
- * in their browser or copy its address (to open it in Tor Browser, say). Used by both the manual
- * check in Settings and the automatic one on the home screen, so they behave the same.
- */
 object UpdateNotice {
-
     fun show(activity: AppCompatActivity, offer: UpdateOffer) {
         if (activity.isFinishing || activity.isDestroyed) return
         val version = Updater.displayVersion(activity, offer)
@@ -48,8 +40,7 @@ object UpdateNotice {
     }
 
     private fun copy(activity: AppCompatActivity, url: String) {
-        activity.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("NiiX update", url))
-        activity.toast(activity.getString(R.string.toast_copied))
+        activity.copyText(url, R.string.toast_copied)
     }
 
     private fun megabytes(bytes: Long): String = String.format(Locale.getDefault(), "%.1f MB", bytes / 1_048_576.0)

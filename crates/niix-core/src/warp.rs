@@ -1,69 +1,28 @@
-//! Warping sound before it leaves the device, against locating a recording by the sounds in
-//! its background.
-//!
-//! A passing aircraft, often too faint to hear, leaves a tone in a recording whose pitch falls
-//! as it flies by. How quickly and how far it falls depends on where the microphone was, and
-//! public flight-tracking data says where every aircraft was, so matching the two can place a
-//! recording within about a hundred metres. That needs the pitch curve to be the real one.
-//!
-//! Here, sound is played back at a speed that drifts at random: slowly, over seconds, by up to
-//! a few percent, with smaller, quicker wobbles on top. Every tone in the background, aircraft
-//! included, comes out bent by a curve that is different every time. Voices stay clear: the
-//! pitch wanders by at most a semitone, slowly.
-//!
-//! Measured on speech over an aircraft tone (see the tests), fitting a flyover to a warped
-//! voice message misjudges when the aircraft was closest by most of a second and how spread out
-//! its pass was by about a fifth, on average; the fainter the aircraft, the worse the fit. A
-//! good fit is still found now and then.
-//!
-//! It is done as a delay that varies: the sound at time `t` is the sound the microphone heard
-//! at `t - d(t)`, with `d(t)` kept between zero and a ceiling. Sound is never taken from the
-//! future, so it works on live sound as it arrives, at the cost of that ceiling in delay.
-//!
-//! What it can't do: a steady hum in the same recording, such as a fridge or mains electricity,
-//! comes out bent along the same curve, and someone who finds one could measure the curve from
-//! it and partly undo the warping. It makes the attack less precise; it doesn't make it
-//! impossible. Not recording near aircraft is the only certainty.
-
 use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
 
 use crate::random::{self, RandomError};
 
-/// How strongly, and with how much delay, sound is warped.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Profile {
-    /// The most the sound is ever held back, in seconds: the delay it adds.
     pub max_delay: f64,
-    /// The slow drift's largest change of speed, as a fraction: 0.03 is 3 percent.
     pub slow_speed: f64,
-    /// The shortest and longest a slow drift lasts before turning, in seconds.
     pub slow_span: (f64, f64),
-    /// The quick wobble's largest change of speed, as a fraction.
     pub fast_speed: f64,
-    /// The shortest and longest a quick wobble lasts, in seconds.
     pub fast_span: (f64, f64),
 }
 
-/// For calls: a fifth of a second of delay at most, a tenth on average.
 pub const LIVE: Profile =
     Profile { max_delay: 0.2, slow_speed: 0.025, slow_span: (2.0, 6.0), fast_speed: 0.008, fast_span: (0.08, 0.25) };
 
-/// For recordings that are sent once made: nobody waits for them, so the drift can be longer
-/// and stronger.
 pub const RECORDING: Profile =
     Profile { max_delay: 4.0, slow_speed: 0.06, slow_span: (5.0, 20.0), fast_speed: 0.01, fast_span: (0.08, 0.25) };
 
-/// For the sound of a video: the picture isn't delayed, so the sound may only drift a little
-/// either side of it, or lips and words come apart.
 pub const VIDEO: Profile =
     Profile { max_delay: 0.12, slow_speed: 0.02, slow_span: (1.5, 4.0), fast_speed: 0.008, fast_span: (0.08, 0.25) };
 
-/// The steepest point of `3u² - 2u³` on `0..=1`, the curve each stretch of drift follows.
 const SMOOTHSTEP_PEAK: f64 = 1.5;
 
-/// One part of the delay: it moves smoothly from one random value to the next, each move
-/// taking a random time, never changing speed by more than allowed.
 struct Drift {
     range: f64,
     speed: f64,
@@ -74,8 +33,8 @@ struct Drift {
     to: f64,
 }
 
+// ---- Drift ----
 impl Drift {
-    /// Starts with no delay, so sound starts at once rather than after a silence.
     fn new(range: f64, speed: f64, span: (f64, f64), rng: &mut StdRng) -> Self {
         let mut drift = Self { range: range.max(0.0), speed, span, start: 0.0, length: 1.0, from: 0.0, to: 0.0 };
         drift.next_leg(0.0, rng);
@@ -87,7 +46,6 @@ impl Drift {
         self.start = start;
         self.length = if longest > shortest { rng.random_range(shortest..longest) } else { shortest.max(0.01) };
         self.from = self.to;
-        // The furthest it may move in this time without the speed changing by more than allowed.
         let step = self.speed * self.length / SMOOTHSTEP_PEAK;
         let low = (self.from - step).max(0.0);
         let high = (self.from + step).min(self.range);
@@ -105,33 +63,26 @@ impl Drift {
     }
 }
 
-/// Warps mono 16-bit sound as it arrives, optionally converting its sample rate too.
 pub struct Warper {
     rng: StdRng,
     slow: Drift,
     fast: Drift,
-    /// Input samples a second.
     input_rate: f64,
-    /// Output samples a second.
     output_rate: f64,
-    /// Input not yet used up. `held[0]` is input sample number `held_from`.
     held: Vec<f32>,
     held_from: u64,
-    /// Input samples received in all.
     received: u64,
-    /// The next output sample's number.
     made: u64,
 }
 
+// ---- Warper ----
 impl Warper {
-    /// A warper with a fresh random drift, from `input_rate` to `output_rate` samples a second.
     pub fn new(profile: Profile, input_rate: u32, output_rate: u32) -> Result<Self, RandomError> {
         Ok(Self::seeded(profile, input_rate, output_rate, random::array::<32>()?))
     }
 
     fn seeded(profile: Profile, input_rate: u32, output_rate: u32, seed: [u8; 32]) -> Self {
         let mut rng = StdRng::from_seed(seed);
-        // The quick wobble's share of the delay: as much as its speed allows in its longest leg.
         let fast_range = (profile.fast_speed * profile.fast_span.1 / SMOOTHSTEP_PEAK).min(profile.max_delay / 2.0);
         let slow_range = (profile.max_delay - fast_range).max(0.0);
         let slow = Drift::new(slow_range, profile.slow_speed, profile.slow_span, &mut rng);
@@ -149,20 +100,16 @@ impl Warper {
         }
     }
 
-    /// Takes in `input` and returns all the warped sound that can be made from what has
-    /// arrived so far.
     pub fn process(&mut self, input: &[i16]) -> Vec<i16> {
         self.held.extend(input.iter().map(|&s| f32::from(s)));
         self.received = self.received.saturating_add(input.len() as u64);
         self.produce(false)
     }
 
-    /// Returns the rest of the warped sound, once no more will arrive.
     pub fn finish(&mut self) -> Vec<i16> {
         self.produce(true)
     }
 
-    /// Where in the input, counted in input samples, output sample `n` is taken from.
     fn source_of(&mut self, n: u64) -> f64 {
         #[allow(clippy::cast_precision_loss)]
         let t = n as f64 / self.output_rate;
@@ -186,8 +133,6 @@ impl Warper {
         let received = self.received as f64;
         loop {
             let position = self.source_of(self.made);
-            // Four samples around the position are needed, the last two after it; at the end
-            // the missing ones are silence.
             let enough = if ending { position < received } else { position + 2.0 < received };
             if !enough {
                 break;
@@ -207,11 +152,9 @@ impl Warper {
         out
     }
 
-    /// Lets go of input that no later output can need: positions only ever move forward.
     fn forget_before(&mut self, index: i64) {
         let Ok(index) = u64::try_from(index) else { return };
         let Some(unused) = index.checked_sub(self.held_from).and_then(|n| usize::try_from(n).ok()) else { return };
-        // Shifting the buffer for every sample would be slow; it is trimmed in larger steps.
         if unused >= 4096 && unused <= self.held.len() {
             self.held.drain(..unused);
             self.held_from = index;
@@ -219,7 +162,6 @@ impl Warper {
     }
 }
 
-/// Cubic interpolation through four neighbouring samples.
 fn catmull_rom(p0: f32, p1: f32, p2: f32, p3: f32, t: f32) -> f32 {
     let t2 = t * t;
     let t3 = t2 * t;
@@ -232,6 +174,7 @@ fn to_i16(value: f32) -> i16 {
     clamped
 }
 
+// ---- Tests ----
 #[cfg(test)]
 mod tests {
     #![allow(
@@ -258,7 +201,6 @@ mod tests {
             .collect()
     }
 
-    /// The frequency of a pure tone in each window, from where it crosses zero going up.
     fn frequencies(samples: &[i16], window: usize) -> Vec<f64> {
         samples
             .chunks(window)
@@ -298,15 +240,10 @@ mod tests {
         let out = run(RECORDING, &input, 960);
         let freqs: Vec<f64> = frequencies(&out, 4800).into_iter().skip(1).take(370).collect();
         let (low, high) = freqs.iter().fold((f64::MAX, 0.0f64), |(l, h), &f| (l.min(f), h.max(f)));
-        // Never more than the profile allows (plus the measuring's own error)...
         assert!(low > 200.0 * (1.0 - 0.075) && high < 200.0 * (1.0 + 0.075), "{low} {high}");
-        // ...but it does move: by at least half a percent somewhere.
         assert!(high - low > 1.0, "{low} {high}");
     }
 
-    /// The flyover curve `f0 + df·tanh(-(t - tc)/tau)` that best fits `points`: `tc` is when
-    /// the aircraft was closest and `tau` grows with how far away it passed. Searched over a
-    /// grid; `f0` and `df` by least squares at each point of it.
     fn fit_flyover(points: &[(f64, f64)]) -> (f64, f64) {
         let mut best = (f64::MAX, 0.0, 0.0);
         for i in 0..=400 {
@@ -331,9 +268,6 @@ mod tests {
 
     #[test]
     fn a_flyover_is_placed_wrongly() {
-        // An aircraft tone falling from about 110 to 84 Hz as it passes, closest at 30 s. The
-        // attack fits a flyover curve to the measured pitch: when it was closest and how
-        // spread out the fall is say where the microphone was relative to the flight path.
         let curve = |t: f64| 97.0 + 13.0 * (-(t - 30.0) / 4.0).tanh();
         let input = tone(curve, 60.0);
         let window = 12_000;
@@ -346,12 +280,10 @@ mod tests {
                 .filter(|(t, f)| *t < 58.0 && *f > 60.0)
                 .collect()
         };
-        // Unwarped, the fit finds the flight exactly: the measuring is not what is tested.
         let still =
             Profile { max_delay: 0.0, slow_speed: 0.0, slow_span: (1.0, 1.0), fast_speed: 0.0, fast_span: (1.0, 1.0) };
         let (tc, tau) = fit_flyover(&track(&run_seeded(still, &input, 480, [0; 32])));
         assert!((tc - 30.0).abs() <= 0.1 && (tau - 4.0).abs() <= 0.1, "unwarped: {tc} {tau}");
-        // Warped, it places the flight wrongly, by a different amount each time.
         let (mut timing, mut spread) = (0.0, 0.0);
         let seeds = 12u8;
         for seed in 1..=seeds {
@@ -368,7 +300,6 @@ mod tests {
     #[test]
     fn delay_never_passes_the_ceiling_and_length_is_kept() {
         for profile in [LIVE, RECORDING, VIDEO] {
-            // A click every second: where it comes out says how much it was delayed.
             let mut input = vec![0i16; RATE as usize * 30];
             for second in 1..25 {
                 input[second * RATE as usize] = 20_000;
@@ -394,7 +325,6 @@ mod tests {
         let mut warper = Warper::new(VIDEO, 44_100, RATE).unwrap();
         let mut resampled: Vec<i16> = input.chunks(441).flat_map(|c| warper.process(c)).collect();
         resampled.extend(warper.finish());
-        // Samples made 48,000 a second but declared as 44,100 stand for a lower tone.
         let expected = 440.0 * 44_100.0 / f64::from(RATE);
         let freqs = frequencies(&resampled, 4800);
         let average = freqs.iter().skip(2).take(30).sum::<f64>() / 30.0;

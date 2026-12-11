@@ -1,6 +1,3 @@
-//! A call's sound on this computer: the microphone into the engine, the engine out to the
-//! speakers, with echo cancelling when GStreamer has it.
-
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
@@ -12,16 +9,12 @@ use niix_app::core::engine::CallId;
 use niix_app::i18n::{tr, trf};
 
 const RAW: &str = "audio/x-raw,format=S16LE,layout=interleaved,channels=1";
-/// The name the echo canceller finds its reference signal by.
 const PROBE: &str = "niixechoprobe";
 
-/// True if GStreamer's echo canceller is installed: then the other side doesn't hear itself
-/// back through these speakers.
 fn echo_cancelling() -> bool {
     gst::ElementFactory::find("webrtcdsp").is_some() && gst::ElementFactory::find("webrtcechoprobe").is_some()
 }
 
-/// The microphone's pipeline and the speakers', with or without echo cancelling.
 fn descriptions(cancel: bool) -> (String, String) {
     let (dsp, probe) = if cancel {
         (format!("webrtcdsp probe={PROBE} ! audioconvert ! "), format!("webrtcechoprobe name={PROBE} ! "))
@@ -40,7 +33,6 @@ fn descriptions(cancel: bool) -> (String, String) {
     (capture, playback)
 }
 
-/// Sound flowing for one call. Dropping it stops the microphone and the speakers.
 pub struct LiveAudio {
     capture: gst::Pipeline,
     playback: gst::Pipeline,
@@ -48,8 +40,8 @@ pub struct LiveAudio {
     feeder: Option<JoinHandle<()>>,
 }
 
+// ---- LiveAudio ----
 impl LiveAudio {
-    /// Starts the microphone and the speakers for a call.
     pub fn start(engine: &NiixEngine, call: CallId) -> Result<Self, String> {
         gst::init().map_err(|e| e.to_string())?;
         let (capture, playback) = descriptions(echo_cancelling());
@@ -57,7 +49,6 @@ impl LiveAudio {
             .map_err(|e| trf("The microphone isn't available: {problem}", &[("problem", &e.to_string())]))?
             .downcast::<gst::Pipeline>()
             .map_err(|_| tr("The microphone isn't available."))?;
-        // The probe must exist before the canceller looks for it, so playing is built first.
         let playback = gst::parse::launch(&playback)
             .map_err(|e| trf("The speakers aren't available: {problem}", &[("problem", &e.to_string())]))?
             .downcast::<gst::Pipeline>()
@@ -92,7 +83,6 @@ impl LiveAudio {
         let running = Arc::new(AtomicBool::new(true));
         let listening = engine.clone();
         let still = Arc::clone(&running);
-        // Pushing blocks while the queue is full, so the speakers' own clock sets the pace.
         let feeder = std::thread::Builder::new()
             .name("niix-call-playback".into())
             .spawn(move || {
@@ -124,7 +114,6 @@ impl LiveAudio {
         Ok(Self { capture, playback, running, feeder: Some(feeder) })
     }
 
-    /// A problem that stopped the microphone or the speakers, if one has.
     pub fn failed(&self) -> Option<String> {
         for pipeline in [&self.capture, &self.playback] {
             let message = pipeline.bus()?.pop_filtered(&[gst::MessageType::Error]);
@@ -142,7 +131,6 @@ impl Drop for LiveAudio {
     fn drop(&mut self) {
         self.running.store(false, Ordering::Release);
         let _ = self.capture.set_state(gst::State::Null);
-        // Stopping the playing pipeline unblocks a push waiting for room.
         let _ = self.playback.set_state(gst::State::Null);
         if let Some(feeder) = self.feeder.take() {
             let _ = feeder.join();
@@ -150,18 +138,16 @@ impl Drop for LiveAudio {
     }
 }
 
-/// A ring: a soft tone, on for a second, off for two. Dropping it stops it.
 pub struct Ringer {
     pipeline: gst::Pipeline,
     timer: Option<gtk::glib::SourceId>,
 }
 
+// ---- Ringer ----
 impl Ringer {
-    /// Starts ringing: higher for a call coming in, lower while waiting for an answer.
-    pub fn start(incoming: bool) -> Option<Self> {
+    pub fn start() -> Option<Self> {
         gst::init().ok()?;
-        let freq = if incoming { 660 } else { 425 };
-        let pipeline = gst::parse::launch(&format!("audiotestsrc wave=sine freq={freq} volume=0.12 ! autoaudiosink"))
+        let pipeline = gst::parse::launch("audiotestsrc wave=sine freq=660 volume=0.12 ! autoaudiosink")
             .ok()?
             .downcast::<gst::Pipeline>()
             .ok()?;
@@ -187,6 +173,7 @@ impl Drop for Ringer {
     }
 }
 
+// ---- Tests ----
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
@@ -204,7 +191,6 @@ mod tests {
         }
         for cancel in variants {
             let (capture, playback) = descriptions(cancel);
-            // Playing first: the echo canceller looks for its probe by name.
             let playback = gst::parse::launch(&playback).unwrap().downcast::<gst::Pipeline>().unwrap();
             let capture = gst::parse::launch(&capture).unwrap().downcast::<gst::Pipeline>().unwrap();
             assert!(capture.by_name("sink").is_some());

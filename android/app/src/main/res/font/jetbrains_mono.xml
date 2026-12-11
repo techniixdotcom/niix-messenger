@@ -1,8 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- JetBrains Mono 2.304, the typeface of the niixa look. SIL Open Font License 1.1, which allows
-     bundling it in an app; the licence is in licenses/JetBrainsMono-OFL.txt and in each font
-     file's own metadata. Bundled rather than downloadable fonts, which would fetch from Google
-     Play services and so contact Google. -->
 <font-family xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto">
     <font android:font="@font/jetbrains_mono_regular" android:fontStyle="normal" android:fontWeight="400"

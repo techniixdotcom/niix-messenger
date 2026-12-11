@@ -1,35 +1,3 @@
-//! The application layer: everything between "the program started" and "here is the engine".
-//!
-//! Both apps go through the same three states, and this crate is where they live:
-//!
-//! - **New**: nothing on the device yet. [`App::create`] makes the account.
-//! - **Locked**: the data is there, encrypted. [`App::unlock`] opens it.
-//! - **Open**: the engine is running and Tor is connecting or connected.
-//!
-//! A platform supplies two things: a directory private to the app, and a 32-byte *device secret*
-//! from its keystore. Everything else is here, so the two apps can't differ in how they treat
-//! keys.
-//!
-//! On disk, under the data directory:
-//!
-//! ```text
-//! vault       the wrapped master key (see niix_core::vault)
-//! niix.db     the encrypted database
-//! files/      attachments, each encrypted with a key of its own
-//! tor/state   Tor's own state: guards, and nothing that identifies this device
-//! tor/cache   Tor's directory cache
-//! prefs       the theme and the like, readable before unlocking (see [`prefs`])
-//! locked      what receiving while locked needs (see niix_core::locked)
-//! inbox       what arrived while locked, until the next unlock
-//! attempts    wrong passcodes in a row, and when the last was (see [`throttle`])
-//! duress      the duress passcode, or a random one (see [`duress`])
-//! used        when NiiX was last open, for "wipe if not used"
-//! ```
-//!
-//! While locked with a passcode, NiiX goes on receiving unless "disconnect when locked" is on:
-//! a small service holds this device's onion address and its relay mailboxes, and keeps what
-//! arrives, still encrypted, until the app is unlocked (see [`App::lock_now`]).
-
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -52,9 +20,7 @@ pub mod prefs;
 pub mod throttle;
 
 pub use niix_core as core;
-pub use niix_tor as tor;
 
-/// The engine as the apps use it.
 pub type NiixEngine = Engine<TorTransport>;
 
 const VAULT_FILE: &str = "vault";
@@ -62,104 +28,66 @@ const DB_FILE: &str = "niix.db";
 const DB_KEY_LABEL: &str = "database";
 const FILES_DIR: &str = "files";
 const EXPIRY_SWEEP: Duration = Duration::from_secs(15);
-/// Where a backup is unpacked and checked before it takes the place of anything.
 const RESTORE_DIR: &str = "restore";
-/// When NiiX was last open, in seconds since 1970.
 const USED_FILE: &str = "used";
-/// How often a locked NiiX looks whether it has gone unused too long.
 const UNUSED_CHECK: Duration = Duration::from_secs(60);
-/// How long a wipe has to reach this account's other devices before this one is erased.
 const WIPE_REACH: Duration = Duration::from_secs(15);
-/// How often, while open, what receiving while locked needs is written down again, so that it is
-/// current even if the app is ended without locking.
 const LOCKED_REFRESH: Duration = Duration::from_secs(5 * 60);
-/// The first and the longest pause before Tor is started again for the locked service.
 const LOCKED_RETRY_FIRST: Duration = Duration::from_secs(5);
 const LOCKED_RETRY_MOST: Duration = Duration::from_secs(5 * 60);
-/// How long, after unlocking to answer, the call has to come through.
 const ANSWER_AFTER_UNLOCK: Duration = Duration::from_secs(30);
+const MAX_OVERWRITE: u64 = 1024 * 1024;
 
-/// Where the app stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stage {
-    /// Nothing has been set up on this device.
     New,
-    /// Set up, and closed.
-    Locked {
-        /// True if opening needs the passcode.
-        passcode: bool,
-    },
-    /// Open and running.
+    Locked { passcode: bool },
     Open,
 }
 
-/// What can go wrong setting up, opening or closing.
 #[derive(Debug, thiserror::Error)]
 pub enum AppError {
-    /// Checking for or fetching an update failed.
     #[error("{0}")]
     Update(String),
-    /// The passcode is wrong.
     #[error("wrong passcode")]
     WrongPasscode,
-    /// Too many wrong passcodes: the next try has to wait this many seconds.
     #[error("too many wrong passcodes; try again in {0} s")]
     Wait(u64),
-    /// The passcode is too short.
     #[error("the passcode is too short")]
     PasscodeTooShort,
-    /// The app is not in the state this needs: creating when already set up, unlocking when
-    /// open, and so on.
     #[error("not possible right now")]
     WrongStage,
-    /// The name is empty.
     #[error("a name is needed")]
     NameNeeded,
-    /// The data on disk can't be read: damaged, or made on another device.
     #[error("the stored data can't be opened: {0}")]
     Damaged(String),
-    /// A file couldn't be read or written.
     #[error("storage error: {0}")]
     Io(#[from] std::io::Error),
-    /// Tor couldn't be started.
     #[error(transparent)]
     Tor(#[from] niix_tor::TorError),
-    /// A backup's passphrase is too short.
     #[error("the passphrase is too short")]
     PassphraseTooShort,
-    /// The passphrase doesn't open the backup.
     #[error("wrong passphrase")]
     WrongPassphrase,
-    /// The file isn't a NiiX backup.
     #[error("not a NiiX backup")]
     NotABackup,
-    /// The backup is damaged or cut short.
     #[error("the backup is damaged")]
     BackupDamaged,
-    /// The duress passcode can't be the same as the real one.
     #[error("the duress passcode is the passcode")]
     DuressIsPasscode,
 }
 
-/// An update found by [`App::check_update`].
 #[derive(Debug, Clone)]
 pub struct FoundUpdate {
-    /// Its signed notice.
     pub notice: update::Notice,
-    /// True if it is a pre-release.
     pub prerelease: bool,
 }
 
-/// Where NiiX's source code is.
-pub const SOURCE_URL: &str = "https://github.com/techniixdotcom/niix-messenger";
-/// Where bugs are reported and features asked for.
-pub const FEEDBACK_URL: &str = "https://github.com/techniixdotcom/niix-messenger/issues";
-/// The Monero address donations go to. Check it against the project page before sending.
 pub const DONATION_ADDRESS: &str =
     "47rUgJ3q7DvUTWDQQ2BteSRxLDkLutV78YziycFagKnP1S7wnT9T9R6fo5ti6zFh6BcLfxNYDJsGqJXq85GghUnRNSwXX19";
-/// This version.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+// ---- AppError ----
 impl From<BackupError> for AppError {
     fn from(e: BackupError) -> Self {
         match e {
@@ -190,13 +118,11 @@ struct Open {
 
 type Service = Arc<LockedService<TorTransport>>;
 
-/// The locked service, while it runs: starting Tor, then serving.
 struct Locked {
     starting: tokio::task::JoinHandle<()>,
     service: Arc<Mutex<Option<Service>>>,
 }
 
-/// The app.
 pub struct App {
     runtime: tokio::runtime::Runtime,
     dir: PathBuf,
@@ -207,28 +133,21 @@ pub struct App {
     signals: LockedSignals,
 }
 
+// ---- App ----
 impl App {
-    /// The app over `dir`, a directory only this app can read, with the platform's device secret.
-    /// If it is locked with a passcode, it starts receiving while locked (see [`App::lock_now`]).
     pub fn new(dir: &Path, device_secret: [u8; DEVICE_SECRET_LEN]) -> Result<Self, AppError> {
         let app = Self::with_kdf(dir, device_secret, KdfParams::DEFAULT)?;
-        app.erase_if_unused();
+        app.wipe_if_unused();
         app.start_locked();
         app.watch_unused();
         Ok(app)
     }
 
-    /// As [`App::new`], with explicit key-stretching parameters. For tests, which can't afford
-    /// half a second per unlock.
     pub fn with_kdf(dir: &Path, device_secret: [u8; DEVICE_SECRET_LEN], kdf: KdfParams) -> Result<Self, AppError> {
         std::fs::create_dir_all(dir)?;
         restrict_dir(dir)?;
-        let runtime = tokio::runtime::Builder::new_multi_thread()
-            // Two threads carry Tor and the engine comfortably; more only costs memory.
-            .worker_threads(2)
-            .thread_name("niix")
-            .enable_all()
-            .build()?;
+        let runtime =
+            tokio::runtime::Builder::new_multi_thread().worker_threads(2).thread_name("niix").enable_all().build()?;
         Ok(Self {
             runtime,
             dir: dir.to_path_buf(),
@@ -240,22 +159,21 @@ impl App {
         })
     }
 
-    /// Where the app stands.
+    pub fn is_open(&self) -> bool {
+        self.lock().is_some()
+    }
+
     pub fn stage(&self) -> Stage {
-        if self.lock().is_some() {
+        if self.is_open() {
             return Stage::Open;
         }
         match self.read_vault() {
             Ok(Some(vault)) => Stage::Locked { passcode: vault.has_passcode() },
-            // A vault that can't be read is still "set up": saying "new" would invite the user
-            // to create an account over their data.
             Err(_) => Stage::Locked { passcode: true },
             Ok(None) => Stage::New,
         }
     }
 
-    /// Sets the app up: a new account, called `name`, protected by `passcode` if one is given.
-    /// Leaves the app open.
     pub fn create(&self, name: &str, passcode: Option<&str>) -> Result<(), AppError> {
         if self.stage() != Stage::New {
             return Err(AppError::WrongStage);
@@ -263,20 +181,37 @@ impl App {
         if name.trim().is_empty() {
             return Err(AppError::NameNeeded);
         }
-        let (vault, master) = Vault::create(passcode, &self.device_secret, self.kdf)?;
-        clear_database(&self.dir)?;
-        let db = Database::open(&self.dir.join(DB_FILE), &master.derive(DB_KEY_LABEL))
-            .map_err(|e| AppError::Damaged(e.to_string()))?;
-        let account = Account::generate().map_err(|e| AppError::Damaged(e.to_string()))?;
-        account.save(&db).map_err(|e| AppError::Damaged(e.to_string()))?;
+        let (vault, master, db, account) = self.new_account(passcode)?;
         self.finish_setup(db, account, &vault, master, Some(name))?;
         self.after_setup()
     }
 
-    /// The last steps of setting up: Tor and the engine started, the name set, and only then the
-    /// vault written, so the app counts as set up only once it works. If any step fails,
-    /// everything written is removed again and the app is still new: setting up can simply be
-    /// tried again, instead of leaving an account that can never open.
+    fn new_account(&self, passcode: Option<&str>) -> Result<(Vault, MasterKey, Database, Account), AppError> {
+        let (vault, master) = Vault::create(passcode, &self.device_secret, self.kdf)?;
+        clear_database(&self.dir)?;
+        let (db, account) = (self.open_database(&master)?, Account::generate().map_err(damaged)?);
+        account.save(&db).map_err(damaged)?;
+        Ok((vault, master, db, account))
+    }
+
+    fn open_account(&self, master: &MasterKey) -> Result<(Database, Account), AppError> {
+        let db = self.open_database(master)?;
+        let account = Account::load(&db).map_err(damaged)?.ok_or_else(|| AppError::Damaged("no account".into()))?;
+        Ok((db, account))
+    }
+
+    fn open_database(&self, master: &MasterKey) -> Result<Database, AppError> {
+        Database::open(&self.dir.join(DB_FILE), &master.derive(DB_KEY_LABEL)).map_err(damaged)
+    }
+
+    fn fresh_staging(&self) -> Result<PathBuf, AppError> {
+        let staging = self.dir.join(RESTORE_DIR);
+        niix_tor::remove_tor_directory(&staging)?;
+        std::fs::create_dir_all(&staging)?;
+        restrict_dir(&staging)?;
+        Ok(staging)
+    }
+
     fn finish_setup(
         &self,
         db: Database,
@@ -310,24 +245,16 @@ impl App {
         Ok(())
     }
 
-    /// Writes an encrypted backup of everything to `to`, with a passphrase of at least twelve
-    /// characters. Slow: call off the main thread.
     pub fn backup(&self, passphrase: &str, to: &Path) -> Result<(), AppError> {
         let engine = self.engine().ok_or(AppError::WrongStage)?;
         Ok(engine.backup(passphrase, self.kdf, to, &self.dir)?)
     }
 
-    /// Sets the app up from a backup, protected by `passcode` if one is given, and leaves it
-    /// open. Nothing changes until the whole backup has been read and checked. Slow: call off
-    /// the main thread.
     pub fn restore(&self, passphrase: &str, from: &Path, passcode: Option<&str>) -> Result<(), AppError> {
         if self.stage() != Stage::New {
             return Err(AppError::WrongStage);
         }
-        let staging = self.dir.join(RESTORE_DIR);
-        niix_tor::remove_tor_directory(&staging)?;
-        std::fs::create_dir_all(&staging)?;
-        restrict_dir(&staging)?;
+        let staging = self.fresh_staging()?;
         let restored = self.restore_from(passphrase, from, passcode, &staging);
         let cleaned = niix_tor::remove_tor_directory(&staging);
         restored?;
@@ -335,14 +262,8 @@ impl App {
         self.after_setup()
     }
 
-    /// Replaces the account on this device with the one in the backup at `path`, with the
-    /// given passcode. The backup is opened and checked first, so a wrong passphrase or a
-    /// damaged file changes nothing. Settings stay. Slow: call off the main thread.
     pub fn replace_from_backup(&self, passphrase: &str, from: &Path, passcode: Option<&str>) -> Result<(), AppError> {
-        let staging = self.dir.join(RESTORE_DIR);
-        niix_tor::remove_tor_directory(&staging)?;
-        std::fs::create_dir_all(&staging)?;
-        restrict_dir(&staging)?;
+        let staging = self.fresh_staging()?;
         let checked =
             niix_core::backup::unpack(passphrase, from, &staging).map_err(AppError::from).and_then(|unpacked| {
                 let db = Database::open(&unpacked.db, &unpacked.db_key).map_err(|_| AppError::BackupDamaged)?;
@@ -368,48 +289,32 @@ impl App {
         Account::load(&restored).map_err(|_| AppError::BackupDamaged)?.ok_or(AppError::BackupDamaged)?;
         let (vault, master) = Vault::create(passcode, &self.device_secret, self.kdf)?;
         clear_database(&self.dir)?;
-        restored
-            .export(&self.dir.join(DB_FILE), &master.derive(DB_KEY_LABEL))
-            .map_err(|e| AppError::Damaged(e.to_string()))?;
+        restored.export(&self.dir.join(DB_FILE), &master.derive(DB_KEY_LABEL)).map_err(damaged)?;
         drop(restored);
         let files = self.dir.join(FILES_DIR);
         std::fs::create_dir_all(&files)?;
         for entry in std::fs::read_dir(&unpacked.files)?.flatten() {
             std::fs::rename(entry.path(), files.join(entry.file_name()))?;
         }
-        let db = Database::open(&self.dir.join(DB_FILE), &master.derive(DB_KEY_LABEL))
-            .map_err(|e| AppError::Damaged(e.to_string()))?;
-        let account = Account::load(&db)
-            .map_err(|e| AppError::Damaged(e.to_string()))?
-            .ok_or_else(|| AppError::Damaged("no account".into()))?;
+        let (db, account) = self.open_account(&master)?;
         self.finish_setup(db, account, &vault, master, None)
     }
 
-    /// Sets up this device to be linked to an account on another device, instead of starting
-    /// one. It then shows a link code ([`niix_core::engine::Engine::link_code`]) until the main
-    /// device has taken it in; its name, contacts and groups come from there.
     pub fn create_linked(&self, passcode: Option<&str>) -> Result<(), AppError> {
         if self.stage() != Stage::New {
             return Err(AppError::WrongStage);
         }
-        let (vault, master) = Vault::create(passcode, &self.device_secret, self.kdf)?;
-        clear_database(&self.dir)?;
-        let db = Database::open(&self.dir.join(DB_FILE), &master.derive(DB_KEY_LABEL))
-            .map_err(|e| AppError::Damaged(e.to_string()))?;
-        let account = Account::generate().map_err(|e| AppError::Damaged(e.to_string()))?;
-        account.save(&db).map_err(|e| AppError::Damaged(e.to_string()))?;
-        niix_core::devices::start_waiting(&db).map_err(|e| AppError::Damaged(e.to_string()))?;
+        let (vault, master, db, account) = self.new_account(passcode)?;
+        niix_core::devices::start_waiting(&db).map_err(damaged)?;
         self.finish_setup(db, account, &vault, master, None)?;
         self.after_setup()
     }
 
-    /// Opens the app. Slow on purpose when there is a passcode (about half a second): call it
-    /// off the UI thread.
     pub fn unlock(&self, passcode: Option<&str>) -> Result<(), AppError> {
         if self.lock().is_some() {
             return Err(AppError::WrongStage);
         }
-        if self.erase_if_unused() {
+        if self.wipe_if_unused() {
             return Ok(());
         }
         let vault = self.read_vault()?.ok_or(AppError::WrongStage)?;
@@ -424,7 +329,6 @@ impl App {
             Err(e) => {
                 let e = AppError::from(e);
                 if matches!(e, AppError::WrongPasscode) && vault.has_passcode() {
-                    // The duress passcode: everything goes, and a new account opens under it.
                     if let Some(entered) = passcode
                         && let Some(decoy) = duress::check(&self.dir, entered, &self.device_secret)
                     {
@@ -439,13 +343,7 @@ impl App {
             }
         };
         throttle::succeeded(&self.dir)?;
-        let db = Database::open(&self.dir.join(DB_FILE), &master.derive(DB_KEY_LABEL))
-            .map_err(|e| AppError::Damaged(e.to_string()))?;
-        let account = Account::load(&db)
-            .map_err(|e| AppError::Damaged(e.to_string()))?
-            .ok_or_else(|| AppError::Damaged("no account".into()))?;
-        // Only now, with the passcode right, does the locked service give way: a wrong guess
-        // must not take this device off the network.
+        let (db, account) = self.open_account(&master)?;
         let caught_up = self.stop_locked();
         let engine = match self.start_engine(db, account) {
             Ok(engine) => engine,
@@ -459,14 +357,11 @@ impl App {
             engine.shutdown();
             return Err(AppError::WrongStage);
         }
-        // What arrived while locked is taken in as if it had just arrived.
         engine.adopt_caught_up(&caught_up);
         let inbox = LockedInbox::new(&self.dir, &locked_key(&self.device_secret));
         for deliver in engine.take_locked(inbox.take()) {
-            // Not stored this time (the disk was full, say): kept for the next unlock.
             let _ = inbox.push(&deliver);
         }
-        // A wipe from afar waited in the inbox: nothing is shown.
         if engine.wipe_requested() {
             drop(open);
             engine.shutdown();
@@ -479,11 +374,6 @@ impl App {
         Ok(())
     }
 
-    /// Closes the app: the engine stops, Tor disconnects, and the keys leave memory.
-    ///
-    /// With a passcode, and unless "disconnect when locked" is on, a locked service then takes
-    /// over this device's onion address and relay mailboxes with a Tor of its own. It keeps what
-    /// arrives, still encrypted, for the next unlock; files and calls wait until then.
     pub fn lock_now(&self) {
         niix_core::diag::clear();
         let Some(open) = self.lock().take() else { return };
@@ -493,57 +383,44 @@ impl App {
         self.start_locked();
     }
 
-    /// Wakes each time something arrives while locked, for a notification that says no more
-    /// than that.
     pub fn arrived_while_locked(&self) -> Arc<tokio::sync::Notify> {
         Arc::clone(&self.signals.arrived)
     }
 
-    /// True while a call rings and NiiX is locked. Who is calling can't be known until it is
-    /// unlocked: then [`App::answer_next_call`] answers it as it comes through.
     pub fn ringing_while_locked(&self) -> tokio::sync::watch::Receiver<bool> {
         self.signals.ringing.subscribe()
     }
 
-    /// Turns down the call ringing while locked.
     pub fn decline_locked_call(&self) {
         self.signals.decline.notify_waiters();
     }
 
-    /// After unlocking to answer a call that rang while locked: answers it as it comes through.
     pub fn answer_next_call(&self) {
         if let Some(engine) = self.engine() {
             engine.answer_next_call(ANSWER_AFTER_UNLOCK);
         }
     }
 
-    /// True while the locked service is running or starting.
     pub fn receiving_while_locked(&self) -> bool {
         self.locked_slot().is_some()
     }
 
-    /// The engine, while the app is open.
     pub fn engine(&self) -> Option<NiixEngine> {
         self.lock().as_ref().map(|open| open.engine.clone())
     }
 
-    /// How far Tor has got in connecting, while the app is open.
     pub fn tor_progress(&self) -> Option<Progress> {
         self.lock().as_ref().map(|open| open.engine.transport().progress())
     }
 
-    /// Seconds until a passcode may be tried again, after too many wrong ones; 0 if now.
     pub fn passcode_wait(&self) -> u64 {
         throttle::remaining(&self.dir)
     }
 
-    /// True if opening the app needs a passcode.
     pub fn has_passcode(&self) -> bool {
         matches!(self.read_vault(), Ok(Some(vault)) if vault.has_passcode())
     }
 
-    /// Sets, changes or removes (`None`) the passcode. The app must be open; nothing but the
-    /// vault is rewritten.
     pub fn set_passcode(&self, new_passcode: Option<&str>) -> Result<(), AppError> {
         let open = self.lock();
         let open = open.as_ref().ok_or(AppError::WrongStage)?;
@@ -552,13 +429,10 @@ impl App {
         Ok(())
     }
 
-    /// Deletes everything: the account, every message, Tor's state. The app is new again.
     pub fn wipe(&self) -> Result<(), AppError> {
         self.erase(true)
     }
 
-    /// Deletes everything here, after asking this account's other devices to erase themselves
-    /// and giving that a few seconds to reach them. Slow: call off the main thread.
     pub fn wipe_everywhere(&self) -> Result<(), AppError> {
         if let Some(engine) = self.engine() {
             let _ = self.runtime.block_on(engine.wipe_own_devices(WIPE_REACH));
@@ -566,8 +440,6 @@ impl App {
         self.erase(true)
     }
 
-    /// Sets the duress passcode, and the name of the account it opens; `None` takes it away.
-    /// The app must be open, with a passcode, and the duress passcode must differ from it.
     pub fn set_duress(&self, passcode: Option<(&str, &str)>) -> Result<(), AppError> {
         let engine = self.engine().ok_or(AppError::WrongStage)?;
         let vault = self.read_vault()?.ok_or(AppError::WrongStage)?;
@@ -589,15 +461,13 @@ impl App {
             }
             None => duress::clear(&self.dir, &self.device_secret, self.kdf)?,
         }
-        engine.set_private_flag(DURESS_FLAG, passcode.is_some()).map_err(|e| AppError::Damaged(e.to_string()))
+        engine.set_private_flag(DURESS_FLAG, passcode.is_some()).map_err(damaged)
     }
 
-    /// True if a duress passcode is set. Only known while open.
     pub fn has_duress(&self) -> bool {
         self.engine().is_some_and(|e| e.private_flag(DURESS_FLAG))
     }
 
-    /// Gives a decoy account a few ordinary-looking chats, in the app's language.
     fn seed_decoy(&self) {
         let Some(engine) = self.engine() else { return };
         let names = ["Alex", "Sam", "Maria", "Chris", "Lena", "Noah", "Yuki", "Omar"];
@@ -620,8 +490,6 @@ impl App {
         ]);
     }
 
-    /// Erases everything. `prefs` too, unless this is the duress passcode, where the look and
-    /// language staying as they were is part of looking ordinary.
     fn erase(&self, prefs: bool) -> Result<(), AppError> {
         if let Some(open) = self.lock().take() {
             open.engine.shutdown();
@@ -630,8 +498,6 @@ impl App {
         erase_files(&self.dir, prefs)
     }
 
-    /// Writes what a new account needs beside the database: the duress file, when it was used,
-    /// and what receiving while locked needs.
     fn after_setup(&self) -> Result<(), AppError> {
         duress::clear(&self.dir, &self.device_secret, self.kdf)?;
         mark_used(&self.dir);
@@ -639,22 +505,13 @@ impl App {
         Ok(())
     }
 
-    /// Erases everything if "wipe if not used" is on and NiiX, locked, hasn't been opened for
-    /// that long: for checking now and then while it keeps running locked. Returns true if it did.
     pub fn wipe_if_unused(&self) -> bool {
-        self.erase_if_unused()
-    }
-
-    /// Erases everything if "wipe if not used" is on and NiiX hasn't been open for that long.
-    /// Returns true if it did.
-    fn erase_if_unused(&self) -> bool {
         if self.lock().is_some() || !unused_too_long(&self.dir) {
             return false;
         }
         self.erase(true).is_ok()
     }
 
-    /// While the app runs locked, looks every minute whether it has gone unused too long.
     fn watch_unused(&self) {
         let (dir, open, locked) = (self.dir.clone(), Arc::clone(&self.open), Arc::clone(&self.locked));
         self.runtime.spawn(async move {
@@ -662,19 +519,20 @@ impl App {
                 tokio::time::sleep(UNUSED_CHECK).await;
                 let is_open = open.lock().unwrap_or_else(PoisonError::into_inner).is_some();
                 if !is_open && unused_too_long(&dir) {
-                    stop_locked_in(&locked);
+                    if let Some(Locked { starting, service }) = take_locked(&locked) {
+                        let _ = starting.await;
+                        shut(&service);
+                    }
                     let _ = erase_files(&dir, true);
                 }
             }
         });
     }
 
-    /// This device's preferences. Readable at any stage, locked or not.
     pub fn prefs(&self) -> prefs::Prefs {
         prefs::Prefs::load(&self.dir)
     }
 
-    /// Changes this device's preferences.
     pub fn set_prefs(&self, prefs: &prefs::Prefs) -> Result<(), AppError> {
         prefs.save(&self.dir)?;
         if prefs.disconnect_when_locked {
@@ -686,12 +544,6 @@ impl App {
         Ok(())
     }
 
-    /// Looks for an update for `platform` (`android`), over Tor. Returns the signed notice of
-    /// a newer version, if there is one. Slow: call off the main thread.
-    ///
-    /// With "Include pre-releases" on, the newest pre-release is looked at too, and whichever of
-    /// the two is newer is offered: turning it off never goes back to an older version. Over
-    /// Tor unless "Update over Tor" is off.
     pub fn check_update(&self, platform: &str) -> Result<Option<FoundUpdate>, AppError> {
         let keys = update::built_in_keys().map_err(|e| AppError::Update(e.to_string()))?;
         let url =
@@ -714,7 +566,6 @@ impl App {
         };
         let stable = match (stable, &pre) {
             (Ok(notice), _) => Some(notice),
-            // The pre-release notice was read: the stable one failing doesn't stop it.
             (Err(_), Some(_)) => None,
             (Err(e), None) => return Err(e),
         };
@@ -726,7 +577,6 @@ impl App {
         })
     }
 
-    /// Fetches an update file, over Tor or, if the user chose, an ordinary connection.
     fn fetch(
         &self,
         url: &str,
@@ -742,7 +592,6 @@ impl App {
         fetched.map_err(|e| AppError::Update(e.to_string()))
     }
 
-    /// The runtime everything asynchronous runs on, for the app to run its own tasks beside it.
     pub fn runtime(&self) -> &tokio::runtime::Handle {
         self.runtime.handle()
     }
@@ -766,7 +615,6 @@ impl App {
                 }
             }
         });
-        // A wipe from afar: erased at once, whatever the screens are doing.
         let (dir, slot) = (self.dir.clone(), Arc::clone(&self.open));
         let mut events = engine.events();
         let mut stopped = engine.stopped();
@@ -805,8 +653,6 @@ impl App {
         Ok(engine)
     }
 
-    /// Writes down what receiving while locked needs, while open; or deletes it if it isn't
-    /// wanted.
     fn save_locked_state(&self) {
         if let Some(engine) = self.engine() {
             self.write_locked_state(&engine);
@@ -817,7 +663,6 @@ impl App {
         write_locked_state(&self.dir, &self.device_secret, engine);
     }
 
-    /// Starts receiving while locked, if this device has a passcode, wants it, and is locked.
     fn start_locked(&self) {
         if self.lock().is_some() || !self.has_passcode() || self.prefs().disconnect_when_locked {
             return;
@@ -852,9 +697,14 @@ impl App {
         *slot = Some(Locked { starting, service });
     }
 
-    /// Stops receiving while locked. Returns where it had got to on each relay.
     fn stop_locked(&self) -> std::collections::HashMap<String, u64> {
-        stop_locked_in(&self.locked)
+        let Some(Locked { starting, service }) = take_locked(&self.locked) else {
+            return std::collections::HashMap::new();
+        };
+        if tokio::runtime::Handle::try_current().is_err() {
+            let _ = self.runtime.block_on(starting);
+        }
+        shut(&service)
     }
 
     fn locked_slot(&self) -> std::sync::MutexGuard<'_, Option<Locked>> {
@@ -884,16 +734,16 @@ impl Drop for App {
     }
 }
 
-/// The private flag that says a duress passcode is set.
 const DURESS_FLAG: &str = "duress";
 
-/// Stops the locked service in `slot`, if it runs. Returns where it had got to on each relay.
-fn stop_locked_in(slot: &Mutex<Option<Locked>>) -> std::collections::HashMap<String, u64> {
-    let Some(locked) = slot.lock().unwrap_or_else(PoisonError::into_inner).take() else {
-        return std::collections::HashMap::new();
-    };
+fn take_locked(slot: &Mutex<Option<Locked>>) -> Option<Locked> {
+    let locked = slot.lock().unwrap_or_else(PoisonError::into_inner).take()?;
     locked.starting.abort();
-    let service = locked.service.lock().unwrap_or_else(PoisonError::into_inner).take();
+    Some(locked)
+}
+
+fn shut(service: &Mutex<Option<Service>>) -> std::collections::HashMap<String, u64> {
+    let service = service.lock().unwrap_or_else(PoisonError::into_inner).take();
     service
         .map(|service| {
             service.shutdown();
@@ -902,12 +752,25 @@ fn stop_locked_in(slot: &Mutex<Option<Locked>>) -> std::collections::HashMap<Str
         .unwrap_or_default()
 }
 
-/// Deletes everything in `dir` that is NiiX's. The vault first: without it the rest is
-/// unreadable even if deleting stops half-way.
-fn erase_files(dir: &Path, prefs: bool) -> Result<(), AppError> {
-    for file in [VAULT_FILE, DB_FILE, "niix.db-wal", "niix.db-shm"] {
-        remove_file(&dir.join(file))?;
+fn overwrite(path: &Path) {
+    use std::io::Write;
+    let Ok(len) = std::fs::metadata(path).map(|m| m.len()) else { return };
+    let Ok(len) = usize::try_from(len.min(MAX_OVERWRITE)) else { return };
+    let mut noise = vec![0u8; len];
+    if niix_core::random::fill(&mut noise).is_err() {
+        return;
     }
+    if let Ok(mut file) = std::fs::OpenOptions::new().write(true).open(path) {
+        let _ = file.write_all(&noise).and_then(|()| file.sync_all());
+    }
+}
+
+fn erase_files(dir: &Path, prefs: bool) -> Result<(), AppError> {
+    for file in [VAULT_FILE, duress::DURESS_FILE, niix_core::locked::STATE_FILE] {
+        overwrite(&dir.join(file));
+    }
+    remove_file(&dir.join(VAULT_FILE))?;
+    clear_database(dir)?;
     LockedState::delete(dir)?;
     LockedInbox::delete(dir)?;
     throttle::succeeded(dir)?;
@@ -923,16 +786,18 @@ fn erase_files(dir: &Path, prefs: bool) -> Result<(), AppError> {
     Ok(())
 }
 
-fn now_secs() -> u64 {
+fn damaged(e: impl std::fmt::Display) -> AppError {
+    AppError::Damaged(e.to_string())
+}
+
+pub(crate) fn now_secs() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
-/// Notes that NiiX is in use now.
 fn mark_used(dir: &Path) {
     let _ = write_private(&dir.join(USED_FILE), now_secs().to_string().as_bytes());
 }
 
-/// True if "wipe if not used" is on, and NiiX was last open longer ago than it allows.
 fn unused_too_long(dir: &Path) -> bool {
     let hours = prefs::Prefs::load(dir).wipe_after_hours;
     if hours == 0 || !dir.join(VAULT_FILE).exists() {
@@ -945,8 +810,6 @@ fn unused_too_long(dir: &Path) -> bool {
     now_secs().saturating_sub(used) > u64::from(hours).saturating_mul(3600)
 }
 
-/// Writes down what receiving while locked needs, as the preferences say: nothing with
-/// "disconnect when locked", and no ring keys if calls shouldn't ring while locked.
 fn write_locked_state(dir: &Path, device_secret: &[u8; DEVICE_SECRET_LEN], engine: &NiixEngine) {
     let prefs = prefs::Prefs::load(dir);
     if prefs.disconnect_when_locked {
@@ -959,7 +822,6 @@ fn write_locked_state(dir: &Path, device_secret: &[u8; DEVICE_SECRET_LEN], engin
     }
 }
 
-/// Deletes a database left by a setup that never finished: without a vault it can't be opened.
 fn clear_database(dir: &Path) -> std::io::Result<()> {
     for file in [DB_FILE, "niix.db-wal", "niix.db-shm"] {
         remove_file(&dir.join(file))?;
@@ -967,15 +829,13 @@ fn clear_database(dir: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-fn remove_file(path: &Path) -> std::io::Result<()> {
+pub(crate) fn remove_file(path: &Path) -> std::io::Result<()> {
     match std::fs::remove_file(path) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
         _ => Ok(()),
     }
 }
 
-/// Writes a file that only this user can read, replacing any earlier one in a single step: a
-/// crash leaves either the old file or the new, never half of one.
 pub fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
     let tmp = path.with_extension("tmp");
@@ -992,7 +852,6 @@ pub fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     drop(file);
     std::fs::rename(&tmp, path)?;
     if let Some(parent) = path.parent() {
-        // So the rename itself survives a power cut.
         std::fs::File::open(parent)?.sync_all()?;
     }
     Ok(())
@@ -1009,6 +868,7 @@ fn restrict_dir(_dir: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+// ---- Tests ----
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
@@ -1018,7 +878,6 @@ mod tests {
 
     #[test]
     fn sets_up_in_a_folder_reached_through_a_link() {
-        // As on Android, where the app's folder is under /data/user/0, a link to /data/data.
         let real = tempfile::tempdir().unwrap();
         let links = tempfile::tempdir().unwrap();
         let user = links.path().join("0");
@@ -1082,9 +941,7 @@ mod tests {
         let key = locked_key(&[1; 32]);
         let state = LockedState::load(dir.path(), &key).unwrap().unwrap();
         assert_eq!(state.relays.len(), niix_core::nostr::DEFAULT_RELAYS.len());
-        // Another device's secret can't open it.
         assert!(LockedState::load(dir.path(), &locked_key(&[2; 32])).is_err());
-        // A wrong passcode doesn't take the device off the network.
         assert!(matches!(app.unlock(Some("wrong passcode")), Err(AppError::WrongPasscode)));
         assert!(app.receiving_while_locked());
         app.unlock(Some("a passcode")).unwrap();
@@ -1102,7 +959,8 @@ mod tests {
         assert!(app.receiving_while_locked());
         app.wipe().unwrap();
         assert!(!app.receiving_while_locked());
-        assert!(std::fs::read_dir(dir.path()).unwrap().next().is_none(), "nothing is left on disk");
+        let left: Vec<_> = std::fs::read_dir(dir.path()).unwrap().flatten().map(|e| e.file_name()).collect();
+        assert!(left.is_empty(), "nothing is left on disk: {left:?}");
     }
 
     #[test]
@@ -1176,7 +1034,6 @@ mod tests {
             let app = App::with_kdf(dir.path(), [1; 32], FAST).unwrap();
             app.create("Sam", None).unwrap();
         }
-        // The same files with another device's secret don't open.
         let elsewhere = App::with_kdf(dir.path(), [2; 32], FAST).unwrap();
         assert_eq!(elsewhere.stage(), Stage::Locked { passcode: false });
         assert!(matches!(elsewhere.unlock(None), Err(AppError::WrongPasscode)));

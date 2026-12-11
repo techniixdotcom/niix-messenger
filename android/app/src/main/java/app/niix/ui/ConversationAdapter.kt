@@ -1,6 +1,5 @@
 package app.niix.ui
 
-import android.graphics.BlurMaskFilter
 import android.text.format.DateUtils
 import android.view.LayoutInflater
 import android.view.View
@@ -9,10 +8,7 @@ import android.widget.TextView
 import androidx.recyclerview.widget.RecyclerView
 import app.niix.R
 
-/**
- * One row of the main screen or the contacts drawer. [conversation] is null for a contact with
- * no chat yet; [contact] is null for a group.
- */
+// ---- ConversationRow ----
 data class ConversationRow(
     val avatarKey: String,
     val conversation: Long?,
@@ -23,13 +19,13 @@ data class ConversationRow(
     val previewHidden: Boolean = false,
 )
 
+// ---- ConversationAdapter ----
 class ConversationAdapter(
     private val onClick: (ConversationRow) -> Unit,
     private val loadAvatar: (TextView, String) -> Unit = { _, _ -> },
     private val onLongClick: (ConversationRow) -> Unit = {},
     private val onAvatarClick: (ConversationRow) -> Unit = {},
 ) : RecyclerView.Adapter<ConversationAdapter.VH>() {
-
     private val items = mutableListOf<ConversationRow>()
 
     fun submit(rows: List<ConversationRow>) {
@@ -50,19 +46,7 @@ class ConversationAdapter(
         val row = items[position]
         holder.title.text = row.title
         holder.preview.text = row.preview
-        // Same BlurMaskFilter trick as the chat, which needs a software layer (on a hardware layer
-        // it silently does nothing). Cleared on the other branch because rows get recycled.
-        if (row.previewHidden) {
-            holder.preview.setLayerType(View.LAYER_TYPE_SOFTWARE, null)
-            holder.preview.paint.maskFilter = BlurMaskFilter(
-                (holder.preview.textSize / 2.2f).coerceAtLeast(4f),
-                BlurMaskFilter.Blur.NORMAL,
-            )
-        } else {
-            holder.preview.paint.maskFilter = null
-            holder.preview.setLayerType(View.LAYER_TYPE_NONE, null)
-        }
-        holder.preview.invalidate()
+        holder.preview.setBlurred(row.previewHidden)
         holder.avatar.text = row.title.trim().firstOrNull()?.uppercase() ?: "?"
         holder.avatar.setBackgroundResource(R.drawable.avatar_square)
         loadAvatar(holder.avatar, row.avatarKey)

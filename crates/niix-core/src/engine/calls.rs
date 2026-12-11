@@ -1,15 +1,3 @@
-//! Voice calls between two accounts, one connection per device called.
-//!
-//! The caller connects to every device of the contact at once and sends each a sealed offer;
-//! each one that takes it rings. The first to answer gets the call, and the others are told it
-//! was answered elsewhere. From then on sound goes both ways on that one connection, encrypted
-//! with keys from the offer (see [`crate::call`]).
-//!
-//! Only contacts who are verified and allowed calls can be called, or ring (see `consent`). A
-//! locked device can't read an offer; where it gave this account a ring key, it is rung with a
-//! token instead (see [`crate::ring`]), and the offer is tried again every few seconds while it
-//! rings, so that once it is unlocked the call comes through and is answered.
-
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
@@ -24,109 +12,64 @@ use super::{
 use crate::call::{self, MAX_OUTGOING, Opener, Sealer, Sound};
 use crate::proto::{CallAudio, CallEndReason, CallSignal, Empty, call_signal};
 
-/// Names a call on this device.
 pub type CallId = u64;
 
-/// How long a call rings before giving up.
 const RING_TIMEOUT: Duration = Duration::from_secs(60);
-/// How long reaching one of the callee's devices may take.
 const CALL_CONNECT_TIMEOUT: Duration = Duration::from_secs(45);
-/// Silence from the other side for this long, pings included, means the call is lost.
 const SILENCE_TIMEOUT: Duration = Duration::from_secs(20);
-/// How often to say "still here" while nothing else goes.
 const PING_EVERY: Duration = Duration::from_secs(5);
-/// An offer older than this, or this far in the future, doesn't ring: clocks differ a little,
-/// but a stale offer is a replay or a call long given up on.
 const OFFER_MAX_AGE_MS: u64 = 60_000;
-/// How often how well sound gets through is looked at.
 const QUALITY_CHECK_EVERY: Duration = Duration::from_millis(500);
-/// Silence from the other side this long means a slow connection.
 const SLOW_AFTER: Duration = Duration::from_millis(1500);
-/// And this long, a stalled one.
 const STALLED_AFTER: Duration = Duration::from_secs(6);
-/// How often the offer is tried again on a device that rings while locked.
 const LOCKED_RETRY: Duration = Duration::from_secs(3);
-/// How long a locked device has to say whether it rings.
 const RING_ANSWER_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// How well sound is getting through, once connected.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum CallQuality {
-    /// Sound arrives as it should.
     #[default]
     Good,
-    /// Nothing has arrived for over a second: Tor is congested.
     Slow,
-    /// Nothing has arrived for several seconds: waiting for Tor.
     Stalled,
 }
 
-/// Where a call has got to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CallState {
-    /// Calling out, reaching the contact's devices.
     Calling,
-    /// Calling out, and it rings at the other end.
     Ringing,
-    /// Someone is calling this device.
     Incoming,
-    /// Talking.
     Connected,
-    /// Over.
     Ended(CallEnd),
 }
 
-/// How a call ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CallEnd {
-    /// This side hung up, or cancelled before an answer.
     HungUp,
-    /// The other side hung up.
     RemoteHungUp,
-    /// The callee turned it down (or, on the callee's side, this device did).
     Declined,
-    /// The callee was already in a call.
     Busy,
-    /// Nobody answered in time.
     NoAnswer,
-    /// An incoming call stopped ringing before it was answered.
     Missed,
-    /// None of the callee's devices could be reached.
     Unreachable,
-    /// The connection was lost.
     Lost,
-    /// Another device of the callee's account answered.
     AnsweredElsewhere,
-    /// The callee hasn't allowed calls with this account, or hasn't verified it.
     NotPermitted,
 }
 
-/// A call, as the screen shows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CallInfo {
-    /// Names it on this device.
     pub id: CallId,
-    /// Who it is with.
     pub contact: Id,
-    /// The chat with them.
     pub conversation: Id,
-    /// What the user calls them.
     pub name: String,
-    /// True if this side called.
     pub outgoing: bool,
-    /// Where it has got to.
     pub state: CallState,
-    /// When it was answered, in milliseconds since 1970.
     pub connected_at: Option<i64>,
-    /// True while this side is muted.
     pub muted: bool,
-    /// The eight digits both screens show: if they match, nobody is in the middle.
     pub code: String,
-    /// How well sound is getting through.
     pub quality: CallQuality,
 }
 
-/// What the screen asks of a call.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Control {
     Nothing,
@@ -134,7 +77,6 @@ enum Control {
     End,
 }
 
-/// A call in progress.
 pub(super) struct Call {
     info: Mutex<CallInfo>,
     sound: Mutex<Sound>,
@@ -142,37 +84,28 @@ pub(super) struct Call {
     control: tokio::sync::watch::Sender<Control>,
 }
 
-/// The calls in progress on this device.
 #[derive(Default)]
 pub(super) struct Calls {
     live: Mutex<HashMap<CallId, Arc<Call>>>,
     next: AtomicU64,
-    /// Until when the next incoming call is answered as it arrives: the user pressed "answer"
-    /// on a call that rang while NiiX was locked, and unlocked.
     answer_next: Mutex<Option<tokio::time::Instant>>,
 }
 
-/// An outgoing call's offer, sealed for each device as it is reached, with the secrets in it.
 struct Offer {
-    bytes: Vec<u8>,
+    sent_at: u64,
     secret: [u8; 32],
     call_id: [u8; 16],
 }
 
-/// What reaches a call's coordinator from its connections.
 enum Leg<S> {
-    /// A device took the offer: this is how to write to it.
     Open(usize, WriteHalf<S>, Sealer),
-    /// A device said something.
     Said(usize, CallSignal),
-    /// A device's connection is over (or never opened).
     Gone(usize),
 }
 
-/// The tasks of a call's connections: when the call is over, they stop, and their connections
-/// close at once instead of lingering until they time out.
 struct Tasks(Vec<tokio::task::JoinHandle<()>>);
 
+// ---- Tasks ----
 impl Drop for Tasks {
     fn drop(&mut self) {
         for task in &self.0 {
@@ -194,15 +127,12 @@ async fn say<S: tokio::io::AsyncWrite>(
     matches!(timeout(SILENCE_TIMEOUT, wire::write_frame(writer, &sealed)).await, Ok(Ok(())))
 }
 
-/// Reads a connection's signals until it ends, passing them on, then says it is gone.
 async fn listen<S: tokio::io::AsyncRead>(index: usize, reader: ReadHalf<S>, opener: Opener, to: mpsc::Sender<Leg<S>>) {
     if hear(index, reader, opener, &to).await.is_some() {
         let _ = to.send(Leg::Gone(index)).await;
     }
 }
 
-/// Reads a connection's signals until it ends, passing them on. Returns whether anything was
-/// said, or `None` if nobody is listening any more.
 async fn hear<S: tokio::io::AsyncRead>(
     index: usize,
     mut reader: ReadHalf<S>,
@@ -221,6 +151,7 @@ async fn hear<S: tokio::io::AsyncRead>(
     Some(said_anything)
 }
 
+// ---- Calls ----
 impl Calls {
     fn get(&self, id: CallId) -> Option<Arc<Call>> {
         self.live.lock().unwrap_or_else(PoisonError::into_inner).get(&id).cloned()
@@ -231,18 +162,19 @@ impl Calls {
     }
 }
 
+// ---- Call ----
 impl Call {
     fn info(&self) -> CallInfo {
         self.info.lock().unwrap_or_else(PoisonError::into_inner).clone()
     }
 
     fn connected(&self) -> bool {
-        self.info().state == CallState::Connected
+        self.info.lock().unwrap_or_else(PoisonError::into_inner).state == CallState::Connected
     }
 }
 
+// ---- Engine ----
 impl<T: Transport> Engine<T> {
-    /// Calls the contact of a one-to-one chat, on every device they have.
     pub fn start_call(&self, conversation: Id) -> Result<CallInfo, EngineError> {
         let runtime = self.inner.runtime.get().cloned().ok_or(EngineError::Invalid("not started"))?;
         if self.inner.calls.busy() {
@@ -268,22 +200,16 @@ impl<T: Transport> Engine<T> {
                     .collect();
             Ok::<_, EngineError>((contact, targets))
         })?;
-        let offer = Content::of(content::Kind::CallOffer(proto::CallOffer {
-            call_id: call_id.to_vec(),
-            key: secret.to_vec(),
-            sent_at: u64::try_from(now_millis()).unwrap_or(0),
-        }))
-        .encode_to_vec();
+        let offer = Offer { sent_at: u64::try_from(now_millis()).unwrap_or(0), secret, call_id };
         let code = call::safety_code(&secret, &call_id);
         let (call, audio) = self.new_call(&contact, conversation, true, CallState::Calling, code)?;
         let info = call.info();
         let engine = self.clone();
-        runtime.spawn(async move { engine.run_outgoing(call, audio, targets, offer, secret, call_id).await });
+        runtime.spawn(async move { engine.run_outgoing(call, audio, targets, offer).await });
         self.emit(Event::Call(info.clone()));
         Ok(info)
     }
 
-    /// Answers a ringing incoming call.
     pub fn answer_call(&self, call: CallId) -> Result<(), EngineError> {
         let call = self.inner.calls.get(call).ok_or(EngineError::NotFound)?;
         if call.info().state != CallState::Incoming {
@@ -293,14 +219,11 @@ impl<T: Transport> Engine<T> {
         Ok(())
     }
 
-    /// Answers the next call that comes in within `within`: for a call that rang while locked,
-    /// answered there, and arriving now that NiiX is unlocked.
     pub fn answer_next_call(&self, within: Duration) {
         *self.inner.calls.answer_next.lock().unwrap_or_else(PoisonError::into_inner) =
             tokio::time::Instant::now().checked_add(within);
     }
 
-    /// Ends every call with a contact: calls with them were just turned off.
     pub(super) fn end_calls_with(&self, contact: Id) {
         let live: Vec<Arc<Call>> =
             self.inner.calls.live.lock().unwrap_or_else(PoisonError::into_inner).values().cloned().collect();
@@ -311,14 +234,12 @@ impl<T: Transport> Engine<T> {
         }
     }
 
-    /// Hangs up, cancels or declines a call.
     pub fn end_call(&self, call: CallId) {
         if let Some(call) = self.inner.calls.get(call) {
             call.control.send_replace(Control::End);
         }
     }
 
-    /// Mutes or unmutes this side of a call.
     pub fn set_call_muted(&self, call: CallId, muted: bool) {
         let Some(call) = self.inner.calls.get(call) else { return };
         call.sound.lock().unwrap_or_else(PoisonError::into_inner).set_muted(muted);
@@ -330,28 +251,22 @@ impl<T: Transport> Engine<T> {
         self.emit(Event::Call(info));
     }
 
-    /// A call in progress.
     pub fn call_info(&self, call: CallId) -> Option<CallInfo> {
         self.inner.calls.get(call).map(|c| c.info())
     }
 
-    /// Every call in progress: at most one, or one more ringing while busy.
     pub fn calls(&self) -> Vec<CallInfo> {
         self.inner.calls.live.lock().unwrap_or_else(PoisonError::into_inner).values().map(|c| c.info()).collect()
     }
 
-    /// Hands over sound from the microphone: 48 kHz, mono, any number of samples. Ignored
-    /// unless the call is connected.
     pub fn push_call_audio(&self, call: CallId, samples: &[i16]) {
         let Some(call) = self.inner.calls.get(call).filter(|c| c.connected()) else { return };
         let packets = call.sound.lock().unwrap_or_else(PoisonError::into_inner).capture(samples).unwrap_or_default();
         for packet in packets {
-            // A full queue means the connection has stalled: this sound is dropped, not kept.
             let _ = call.outgoing.try_send(packet);
         }
     }
 
-    /// Fills `out` with sound to play: 48 kHz, mono. Silence unless the call is connected.
     pub fn pull_call_audio(&self, call: CallId, out: &mut [i16]) {
         match self.inner.calls.get(call).filter(|c| c.connected()) {
             Some(call) => call.sound.lock().unwrap_or_else(PoisonError::into_inner).play(out),
@@ -421,7 +336,6 @@ impl<T: Transport> Engine<T> {
         self.emit(Event::Call(info));
     }
 
-    /// Ends a call: it leaves the list of calls, and a line about it goes in the chat.
     fn end_call_as(&self, call: &Call, end: CallEnd) {
         let info = {
             let mut info = call.info.lock().unwrap_or_else(PoisonError::into_inner);
@@ -443,8 +357,7 @@ impl<T: Transport> Engine<T> {
         self.emit(Event::Call(info));
     }
 
-    /// Encrypts something for `recipient` straight away, not through the outbox.
-    fn seal_now(&self, recipient: &OnionAddress, payload: &[u8]) -> Option<proto::Deliver> {
+    pub(super) fn seal_now(&self, recipient: &OnionAddress, payload: &[u8]) -> Option<proto::Deliver> {
         self.with(|s| {
             let sealed = Sessions::new(&s.db, &s.account).encrypt(recipient, payload).ok()?;
             let handshake = sealed.kind == SealedKind::Handshake;
@@ -457,14 +370,19 @@ impl<T: Transport> Engine<T> {
         })
     }
 
-    /// Reaches one of the callee's devices and hands it the offer.
     async fn reach(
         &self,
         device: OnionAddress,
-        offer: &[u8],
-        secret: &[u8; 32],
-        call_id: &[u8; 16],
+        offer: &Offer,
     ) -> Option<(ReadHalf<T::Stream>, WriteHalf<T::Stream>, Sealer, Opener)> {
+        let leg: [u8; call::LEG_LEN] = crate::random::array().ok()?;
+        let content = Content::of(content::Kind::CallOffer(proto::CallOffer {
+            call_id: offer.call_id.to_vec(),
+            key: offer.secret.to_vec(),
+            sent_at: offer.sent_at,
+            leg: leg.to_vec(),
+        }))
+        .encode_to_vec();
         let mut stream = timeout(CALL_CONNECT_TIMEOUT, self.inner.transport.connect(device)).await.ok()?.ok()?;
         let ready = self.with(|s| Sessions::new(&s.db, &s.account).has_session(&device)).ok()?;
         if !ready {
@@ -472,15 +390,13 @@ impl<T: Transport> Engine<T> {
             let Some(frame::Kind::Bundle(bundle)) = receive(&mut stream).await.ok()? else { return None };
             self.begin_session(&device, &bundle).ok()?;
         }
-        let deliver = self.seal_now(&device, offer)?;
+        let deliver = self.seal_now(&device, &content)?;
         send(&mut stream, frame::Kind::CallOpen(deliver)).await.ok()?;
-        let (sealer, opener) = call::keys(secret, call_id, true).ok()?;
+        let (sealer, opener) = call::keys(&offer.secret, &offer.call_id, &leg, true).ok()?;
         let (reader, writer) = tokio::io::split(stream);
         Some((reader, writer, sealer, opener))
     }
 
-    /// Rings a locked device with a token, if it gave a ring key. Returns the connection once
-    /// it says it rings; it stays open for as long as it should ring.
     async fn ring_locked(&self, device: OnionAddress, key: &[u8; 32]) -> Option<T::Stream> {
         let now = u64::try_from(now_millis()).unwrap_or(0);
         let token = crate::ring::token(key, &device, now)?;
@@ -493,8 +409,6 @@ impl<T: Transport> Engine<T> {
         }
     }
 
-    /// One of the callee's devices: the offer, and if it is locked, the ring and the offer
-    /// again every few seconds while it rings.
     async fn call_device(
         &self,
         index: usize,
@@ -503,8 +417,6 @@ impl<T: Transport> Engine<T> {
         offer: Arc<Offer>,
         to: mpsc::Sender<Leg<T::Stream>>,
     ) {
-        let Offer { bytes: ref offer_bytes, secret, call_id } = *offer;
-        // What the ring found: None while it is still trying, then whether the device rings.
         let (verdict, mut ring_verdict) = tokio::sync::watch::channel(ring_key.as_ref().map(|_| None::<bool>));
         let declined = Arc::new(AtomicBool::new(false));
         let _ring = ring_key.map(|key| {
@@ -516,7 +428,6 @@ impl<T: Transport> Engine<T> {
                 };
                 verdict.send_replace(Some(Some(true)));
                 let _ = to.send(Leg::Said(index, signal(call_signal::Kind::Ringing(Empty {})))).await;
-                // Held open while it rings; the only thing it says is a refusal.
                 if let Ok(bytes) = wire::read_frame(&mut stream).await
                     && let Ok(proto::Frame { kind: Some(frame::Kind::RingAnswer(answer)) }) =
                         proto::Frame::decode(bytes.as_slice())
@@ -526,14 +437,13 @@ impl<T: Transport> Engine<T> {
                     let end = signal(call_signal::Kind::End(CallEndReason::Declined as i32));
                     let _ = to.send(Leg::Said(index, end)).await;
                 }
-                // Not let go until the call is: dropping the connection stops the ringing.
                 std::future::pending::<()>().await;
             })])
         });
         let deadline = tokio::time::Instant::now().checked_add(RING_TIMEOUT);
         loop {
             let mut said = false;
-            if let Some((reader, writer, sealer, opener)) = self.reach(device, offer_bytes, &secret, &call_id).await {
+            if let Some((reader, writer, sealer, opener)) = self.reach(device, &offer).await {
                 if to.send(Leg::Open(index, writer, sealer)).await.is_err() {
                     return;
                 }
@@ -545,8 +455,6 @@ impl<T: Transport> Engine<T> {
             if declined.load(Ordering::Relaxed) {
                 return;
             }
-            // Nothing was said: a locked device closes an offer it can't read. Wait to hear
-            // whether it rings before giving up on it.
             let rings = if said {
                 false
             } else {
@@ -567,13 +475,11 @@ impl<T: Transport> Engine<T> {
         call: Arc<Call>,
         audio: mpsc::Receiver<CallAudio>,
         targets: Vec<(OnionAddress, Option<zeroize::Zeroizing<[u8; 32]>>)>,
-        offer: Vec<u8>,
-        secret: [u8; 32],
-        call_id: [u8; 16],
+        offer: Offer,
     ) {
         let (to_coordinator, mut legs) = mpsc::channel::<Leg<T::Stream>>(64);
         let mut tasks = Tasks(Vec::with_capacity(targets.len()));
-        let offer = Arc::new(Offer { bytes: offer, secret, call_id });
+        let offer = Arc::new(offer);
         let count = targets.len();
         for (index, (device, ring_key)) in targets.into_iter().enumerate() {
             let engine = self.clone();
@@ -584,7 +490,6 @@ impl<T: Transport> Engine<T> {
         }
         drop(to_coordinator);
         let mut open: HashMap<usize, (WriteHalf<T::Stream>, Sealer)> = HashMap::new();
-        // The devices done with this call: refused it, or can't be reached.
         let mut finished: HashSet<usize> = HashSet::new();
         let mut refused: Option<CallEnd> = None;
         let mut control = call.control.subscribe();
@@ -610,8 +515,6 @@ impl<T: Transport> Engine<T> {
                                 CallEndReason::NotPermitted => CallEnd::NotPermitted,
                                 _ => CallEnd::Declined,
                             };
-                            // "Not permitted" only if every device said so: one that declined
-                            // or was busy says more.
                             refused = Some(match refused {
                                 Some(earlier) if end == CallEnd::NotPermitted => earlier,
                                 _ => end,
@@ -660,7 +563,6 @@ impl<T: Transport> Engine<T> {
                 }
             }
         };
-        // The others stop ringing, locked ones included: their connections close.
         for (writer, sealer) in open.values_mut() {
             say(writer, sealer, call_signal::Kind::End(CallEndReason::AnsweredElsewhere as i32)).await;
         }
@@ -675,8 +577,6 @@ impl<T: Transport> Engine<T> {
         drop(tasks);
     }
 
-    /// Ends an outgoing call that every device refused. "Not permitted" also records that the
-    /// contact doesn't allow calls, whatever they last said.
     fn refused(&self, call: &Call, end: CallEnd) {
         if end == CallEnd::NotPermitted {
             let contact = call.info().contact;
@@ -686,8 +586,6 @@ impl<T: Transport> Engine<T> {
         self.end_call_as(call, end);
     }
 
-    /// Takes a connection that opened with a call offer. It rings if the offer is sound, recent
-    /// and from an accepted contact; this device answers or not, and the call goes on here.
     pub(super) async fn take_call(&self, stream: T::Stream, deliver: proto::Deliver) {
         let Some((contact, conversation, offer)) = self.open_offer(&deliver) else { return };
         let (Ok(call_id), Ok(secret)) =
@@ -695,9 +593,8 @@ impl<T: Transport> Engine<T> {
         else {
             return;
         };
-        let Ok((mut sealer, opener)) = call::keys(&secret, &call_id, false) else { return };
+        let Ok((mut sealer, opener)) = call::keys(&secret, &call_id, &offer.leg, false) else { return };
         let (reader, mut writer) = tokio::io::split(stream);
-        // Before anything rings: only someone this device allows calls with, and has verified.
         if !super::consent::allowed(&contact) {
             say(&mut writer, &mut sealer, call_signal::Kind::End(CallEndReason::NotPermitted as i32)).await;
             return;
@@ -782,9 +679,6 @@ impl<T: Transport> Engine<T> {
         }
     }
 
-    /// Decrypts and checks a call offer. Only an accepted, unblocked contact, on one of their
-    /// devices, with an offer made in the last minute, gets through; whether calls with them are
-    /// allowed is for the caller of this to check, so the answer can say so.
     fn open_offer(&self, deliver: &proto::Deliver) -> Option<(Contact, Id, proto::CallOffer)> {
         let sender = OnionAddress::from_public_key_bytes(&deliver.sender).ok()?;
         if sender == self.inner.address {
@@ -798,11 +692,7 @@ impl<T: Transport> Engine<T> {
             if !s.me.can_send() || s.me.is_own(&sender) {
                 return None;
             }
-            let conn = s.db.connection();
-            let contact = match store::contact_by_address(conn, &sender).ok()? {
-                Some(found) => found,
-                None => store::contact_by_device(conn, &sender).ok()??,
-            };
+            let contact = store::contact_for_sender(s.db.connection(), &sender).ok()??;
             if !contact.accepted || contact.blocked {
                 return None;
             }
@@ -820,8 +710,6 @@ impl<T: Transport> Engine<T> {
         })
     }
 
-    /// The call itself: sound both ways, pings while nothing else goes, until either side hangs
-    /// up or the connection is lost.
     async fn talk(
         &self,
         call: &Call,

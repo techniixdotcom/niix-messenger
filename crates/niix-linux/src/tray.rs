@@ -1,34 +1,17 @@
-//! The tray icon, for desktops that have a tray (StatusNotifierItem: KDE, most others, and
-//! GNOME with the AppIndicator extension).
-//!
-//! With it, closing the window can leave NiiX running: still reachable, still notifying. Where
-//! there is no tray, closing quits as before, so NiiX is never left running with no way back to
-//! it.
-
 use crate::res::s;
 use gtk::{gdk_pixbuf, gio, glib};
 use ksni::TrayMethods;
 
-/// The app's icon, drawn into the tray when the desktop can't find it by name (a build run
-/// from the source tree rather than installed).
 const ICON_SVG: &[u8] = include_bytes!("../../../packaging/flatpak/app.niix.NiiX.svg");
-/// The sizes the icon is drawn at; the tray picks the closest.
 const ICON_SIZES: [i32; 4] = [22, 32, 48, 64];
 
-/// What the tray tells the window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrayEvent {
-    /// The tray is showing: closing the window can leave NiiX in it.
     Ready,
-    /// The tray went away (the desktop's tray stopped): the window must not stay hidden.
     Gone,
-    /// The icon was clicked: show the window, or hide it if it is showing.
     Toggle,
-    /// "Open NiiX" in its menu.
     Show,
-    /// "Lock" in its menu.
     Lock,
-    /// "Quit" in its menu.
     Quit,
 }
 
@@ -38,6 +21,7 @@ struct NiixTray {
     lockable: bool,
 }
 
+// ---- NiixTray ----
 impl NiixTray {
     fn tell(&self, event: TrayEvent) {
         let _ = self.events.force_send(event);
@@ -82,7 +66,6 @@ impl ksni::Tray for NiixTray {
             }
             .into(),
         ];
-        // Only while there is something to lock: a passcode, and NiiX open.
         if self.lockable {
             items.push(
                 ksni::menu::StandardItem {
@@ -111,20 +94,17 @@ impl ksni::Tray for NiixTray {
 
     fn watcher_offline(&self, _reason: ksni::OfflineReason) -> bool {
         self.tell(TrayEvent::Gone);
-        // Keep the service, so the icon comes back if the desktop's tray does.
         true
     }
 }
 
-/// The running tray icon.
 pub struct Tray {
     runtime: tokio::runtime::Handle,
     handle: std::sync::Arc<std::sync::Mutex<Option<ksni::Handle<NiixTray>>>>,
 }
 
+// ---- Tray ----
 impl Tray {
-    /// Puts the icon in the tray, if the desktop has one. Events arrive on `events`, starting
-    /// with [`TrayEvent::Ready`] once it shows; with no tray, nothing arrives.
     pub fn start(runtime: &tokio::runtime::Handle, events: async_channel::Sender<TrayEvent>) -> Self {
         let icons = icons();
         let handle = std::sync::Arc::new(std::sync::Mutex::new(None));
@@ -132,8 +112,6 @@ impl Tray {
         runtime.spawn(async move {
             let ready = events.clone();
             let tray = NiixTray { events, icons, lockable: false };
-            // Inside the Flatpak sandbox the app may not own the name the specification asks
-            // for; trays accept the item without it.
             match tray.disable_dbus_name(crate::updates::in_flatpak()).spawn().await {
                 Ok(spawned) => {
                     *slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(spawned);
@@ -145,7 +123,6 @@ impl Tray {
         Self { runtime: runtime.clone(), handle }
     }
 
-    /// Offers "Lock now" in the menu, or stops offering it.
     pub fn set_lockable(&self, lockable: bool) {
         let handle = self.handle.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
         if let Some(handle) = handle {
@@ -165,8 +142,6 @@ impl Drop for Tray {
     }
 }
 
-/// The icon at each size, as the tray wants it: ARGB, big-endian. Empty if it can't be drawn
-/// (no SVG support), in which case the tray goes by the icon's name alone.
 fn icons() -> Vec<ksni::Icon> {
     let bytes = glib::Bytes::from_static(ICON_SVG);
     ICON_SIZES

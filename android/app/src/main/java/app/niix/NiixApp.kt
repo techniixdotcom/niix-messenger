@@ -26,17 +26,10 @@ import uniffi.niix_ffi.NiixListener
 import uniffi.niix_ffi.Stage
 import uniffi.niix_ffi.useLanguage
 
-/**
- * The process. It owns the one [Niix] object, which is the whole app below the screens, and
- * passes its events on to whoever is showing something.
- */
 class NiixApp : Application() {
-
-    /** The core, or null if it couldn't be started; [startProblem] then says why. */
     var niix: Niix? = null
         private set
 
-    /** Why the core couldn't be started. */
     var startProblem: String? = null
         private set
 
@@ -45,36 +38,25 @@ class NiixApp : Application() {
         onBufferOverflow = BufferOverflow.DROP_OLDEST,
     )
 
-    /** Everything that changes, for the screens to read again. */
     val events: SharedFlow<NiixEvent> = eventFlow
 
-    /** Work that outlives a screen. */
     val appScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val mainThread = Handler(Looper.getMainLooper())
 
-    /** True while a call rings and NiiX is locked: the lock screen says so, and offers Decline. */
     @Volatile
     var ringingLocked = false
         private set
 
-    /** Locks a minute after the last screen leaves, with a passcode. */
     val lock: LockController = LockController(
         lockApp = { lockNow() },
         keepUnlocked = { CallManager.current != null },
     )
 
-    /** Small settings of the screens themselves, readable before unlocking. */
     val uiPrefs by lazy { getSharedPreferences(UI_PREFS, Context.MODE_PRIVATE) }
 
-    /** True when the core is open: unlocked, with the database readable. */
     fun isOpen(): Boolean = runCatching { niix?.stage() == Stage.OPEN }.getOrDefault(false)
 
-    /**
-     * Locks now if there is a passcode: the engine stops, the keys leave memory, and receiving
-     * goes on while locked unless "Disconnect when locked" is on. Without a passcode there is
-     * nothing to lock behind.
-     */
     fun lockNow() {
         TempFiles.purge(this)
         val core = niix ?: return
@@ -85,7 +67,6 @@ class NiixApp : Application() {
         if (!core.receivingWhileLocked()) ConnectionService.stop(this)
     }
 
-    /** After unlocking to answer a call that rang while locked: it is answered as it comes through. */
     fun unlockedToAnswer() {
         if (!ringingLocked) return
         ringingLocked = false
@@ -95,7 +76,6 @@ class NiixApp : Application() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        // The phone's language changed: the core's messages follow it.
         followLanguage()
     }
 
@@ -105,28 +85,20 @@ class NiixApp : Application() {
         forgetTranslations()
     }
 
+    // ---- Lifecycle ----
     override fun onCreate() {
         super.onCreate()
-        // Before any screen opens, so the first one already has the right theme and icon.
         NiixTheme.applyToProcess(this)
         followLanguage()
         createChannels()
         registerActivityLifecycleCallbacks(lock)
-        // Photos and videos left behind if NiiX stopped while sending one, and decrypted copies.
         TempFiles.purge(this)
         try {
-            val secret = DeviceSecret.loadOrCreate(this)
-            // The real path: /data/user/0 is a link to /data/data, and the database refuses links.
-            val core = Niix(File(filesDir.canonicalFile, "niix").path, secret)
-            secret.fill(0)
-            core.setListener(object : NiixListener {
-                override fun onEvent(event: NiixEvent) = handle(core, event)
-            })
-            niix = core
+            niix = startCore()
         } catch (problem: Throwable) {
             startProblem = problem.message ?: problem.javaClass.simpleName
         }
-        // The moment the network comes back, try what was waiting instead of sitting out a pause.
+        renewDeviceSecret()
         getSystemService(ConnectivityManager::class.java)?.registerDefaultNetworkCallback(
             object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) {
@@ -134,8 +106,36 @@ class NiixApp : Application() {
                 }
             },
         )
-        // Alarms are gone after a reboot or an update, and the process starts for both.
         InactivityCheck.schedule(this)
+    }
+
+    private fun startCore(): Niix {
+        val secret = DeviceSecret.loadOrCreate(this)
+        val core = try {
+            Niix(File(filesDir.canonicalFile, "niix").path, secret)
+        } finally {
+            secret.fill(0)
+        }
+        core.setListener(object : NiixListener {
+            override fun onEvent(event: NiixEvent) = handle(core, event)
+        })
+        return core
+    }
+
+    @Synchronized
+    fun renewDeviceSecret() {
+        val old = niix ?: return
+        if (runCatching { old.stage() }.getOrNull() != Stage.NEW) return
+        niix = null
+        runCatching { old.setListener(null) }
+        try {
+            DeviceSecret.destroy(this)
+            niix = startCore()
+            startProblem = null
+        } catch (problem: Throwable) {
+            startProblem = problem.message ?: problem.javaClass.simpleName
+        }
+        runCatching { old.close() }
     }
 
     private fun handle(core: Niix, event: NiixEvent) {
@@ -143,7 +143,7 @@ class NiixApp : Application() {
         when (event) {
             is NiixEvent.Call -> {
                 mainThread.post { CallManager.onCall(this, core, event.call) }
-                if (event.call.status == CallStatus.INCOMING && !lock.isInForegroundSafe()) {
+                if (event.call.status == CallStatus.INCOMING && !lock.isInForeground()) {
                     mainThread.post {
                         runCatching {
                             startActivity(
@@ -154,7 +154,6 @@ class NiixApp : Application() {
                     }
                 }
             }
-            // Erased from afar: the core has already let go of everything.
             is NiixEvent.Wiped -> mainThread.post { app.niix.ui.wiped(this) }
             is NiixEvent.IdentityChanged -> {
                 val name = runCatching { core.contact(event.contact).name }.getOrNull()
@@ -194,13 +193,13 @@ class NiixApp : Application() {
         manager.createNotificationChannel(
             NotificationChannel(CHANNEL_MESSAGES, getString(R.string.notif_messages_channel), NotificationManager.IMPORTANCE_HIGH),
         )
-        // The ring is played by the app, looping until answered: the channel itself is silent.
         manager.createNotificationChannel(
             NotificationChannel(CHANNEL_CALLS, getString(R.string.notif_calls_channel), NotificationManager.IMPORTANCE_HIGH)
                 .apply { setSound(null, null) },
         )
     }
 
+    // ---- Constants ----
     companion object {
         const val CHANNEL_RUNNING = "running"
         const val CHANNEL_MESSAGES = "messages"
@@ -209,5 +208,4 @@ class NiixApp : Application() {
     }
 }
 
-/** The app object, from any context. */
 val Context.niixApp: NiixApp get() = applicationContext as NiixApp

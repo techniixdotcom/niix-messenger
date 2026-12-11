@@ -124,6 +124,7 @@
  "The contact and the chat are deleted from this computer. If they write again, they show up as someone new.": "Контакт и чат удаляются с этого компьютера. Если человек напишет снова, он появится как новый.",
  "The data folder can't be created: {problem}": "Не удаётся создать папку данных: {problem}",
  "The device key can't be saved: {problem}": "Не удаётся сохранить ключ устройства: {problem}",
+ "The device key could not be removed.": "Не удалось удалить ключ устройства.",
  "The device key could not be saved.": "Не удалось сохранить ключ устройства.",
  "The device key file is damaged.": "Файл ключа устройства повреждён.",
  "The device key is missing from the keystore.": "Ключа устройства нет в хранилище ключей.",

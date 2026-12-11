@@ -1,7 +1,6 @@
 package app.niix.ui
 
 import android.content.Context
-import android.graphics.BlurMaskFilter
 import android.graphics.Color
 import android.text.format.DateUtils
 import android.view.LayoutInflater
@@ -23,21 +22,17 @@ class MessageAdapter(
     private val bindImage: (ImageView, Long) -> Unit,
     private val onOpenAttachment: (MessageInfo, FileInfo) -> Unit,
 ) : RecyclerView.Adapter<MessageAdapter.VH>() {
-
     private val items = mutableListOf<MessageInfo>()
     private var highlightedId: Long? = null
 
-    /** Whether blurring is on at all. Set by the activity. */
     var blurEnabled: Boolean = true
         set(value) {
             if (field == value) return
             field = value
-            // Affects every row but no message, so the diff in submit() wouldn't redraw anything.
             @Suppress("NotifyDataSetChanged")
             notifyDataSetChanged()
         }
 
-    /** True in group chats, where incoming messages say who wrote them. */
     var showSenders: Boolean = false
         set(value) {
             if (field == value) return
@@ -52,31 +47,10 @@ class MessageAdapter(
     private fun reveal(m: MessageInfo) {
         if (Revealed.contains(m.id)) return
         Revealed.add(m.id)
-        // Update just this row. Reloading the list would scroll to the bottom and lose the message
-        // the user just tapped.
         val index = items.indexOfFirst { it.id == m.id }
         if (index >= 0) notifyItemChanged(index)
     }
 
-    /**
-     * BlurMaskFilter only works on a software layer. On a hardware layer it silently does nothing
-     * and the text stays readable.
-     */
-    private fun applyTextBlur(view: TextView, hidden: Boolean) {
-        if (hidden) {
-            view.setLayerType(View.LAYER_TYPE_SOFTWARE, null)
-            view.paint.maskFilter = BlurMaskFilter((view.textSize / 2.2f).coerceAtLeast(4f), BlurMaskFilter.Blur.NORMAL)
-        } else {
-            view.paint.maskFilter = null
-            view.setLayerType(View.LAYER_TYPE_NONE, null)
-        }
-        view.invalidate()
-    }
-
-    /**
-     * Replaces the list, redrawing only rows whose content changed. The chat reloads on every
-     * change, and redrawing everything would decrypt and decode every visible image again.
-     */
     fun submit(messages: List<MessageInfo>) {
         val old = items.toList()
         val diff = DiffUtil.calculateDiff(object : DiffUtil.Callback() {
@@ -93,10 +67,13 @@ class MessageAdapter(
     fun currentItems(): List<MessageInfo> = items
 
     fun setHighlighted(messageId: Long?) {
-        if (highlightedId == messageId) return
+        val previous = highlightedId
+        if (previous == messageId) return
         highlightedId = messageId
-        @Suppress("NotifyDataSetChanged")
-        notifyDataSetChanged()
+        for (id in listOfNotNull(previous, messageId)) {
+            val position = items.indexOfFirst { it.id == id }
+            if (position >= 0) notifyItemChanged(position)
+        }
     }
 
     override fun getItemViewType(position: Int): Int = if (items[position].outgoing) TYPE_OUT else TYPE_IN
@@ -111,8 +88,6 @@ class MessageAdapter(
     override fun onBindViewHolder(holder: VH, position: Int) {
         val m = items[position]
         val context = holder.itemView.context
-        // Date as well as time, otherwise yesterday evening looks later than this morning. Android
-        // leaves out the year for the current year.
         val time = DateUtils.formatDateTime(
             context,
             m.sentAt,
@@ -133,7 +108,6 @@ class MessageAdapter(
             }
         }
         holder.itemView.setOnLongClickListener { if (m.notice == null) onLongClick(m); true }
-        // Sender name in groups only. In a direct chat it's just noise.
         val sender = m.senderName
         if (showSenders && !m.outgoing && m.notice == null && sender != null) {
             holder.sender?.visibility = View.VISIBLE
@@ -142,7 +116,6 @@ class MessageAdapter(
             holder.sender?.visibility = View.GONE
         }
 
-        // The quote shows what the original says on this device now, and says so if it's gone.
         val reply = m.reply
         if (reply == null) {
             holder.quote.visibility = View.GONE
@@ -167,10 +140,8 @@ class MessageAdapter(
             holder.attachmentChip.visibility = View.GONE
             holder.body.text = if (notice != null) noticeText(notice, if (m.outgoing) null else m.senderName) else m.body
             val hidden = isHidden(m)
-            applyTextBlur(holder.body, hidden)
+            holder.body.setBlurred(hidden)
             if (hidden) {
-                // Tapping anywhere on the row reveals it, since a blurred message gives no clue
-                // where the words are.
                 holder.itemView.setOnClickListener { reveal(m) }
             } else {
                 holder.itemView.setOnClickListener(null)
@@ -182,11 +153,10 @@ class MessageAdapter(
         holder.itemView.setOnClickListener(null)
         holder.itemView.isClickable = false
         val hidden = isHidden(m)
-        // The caption, if the file came with one.
         if (m.body.isNotBlank()) {
             holder.body.visibility = View.VISIBLE
             holder.body.text = m.body
-            applyTextBlur(holder.body, hidden)
+            holder.body.setBlurred(hidden)
         } else {
             holder.body.visibility = View.GONE
         }
@@ -201,8 +171,6 @@ class MessageAdapter(
             holder.attachmentImage.setOnClickListener { onOpenAttachment(m, file) }
             return
         }
-        // Images aren't blurred in place, because a blurred photo can still give away what it
-        // shows. A chip stands in until it's revealed.
         holder.attachmentImage.visibility = View.GONE
         holder.attachmentChip.visibility = View.VISIBLE
         holder.attachmentChip.text = if (hidden) context.getString(R.string.message_tap_to_reveal) else chipLabel(context, file)
@@ -215,7 +183,6 @@ class MessageAdapter(
     }
 
     private fun chipLabel(context: Context, file: FileInfo): String {
-        // A retired attachment says it's gone instead of failing every time it's tapped.
         if (file.state == FileState.UNAVAILABLE) {
             return "🚫 " + context.getString(R.string.attachment_unavailable)
         }
@@ -232,7 +199,6 @@ class MessageAdapter(
     }
 
     class VH(view: View) : RecyclerView.ViewHolder(view) {
-        // Incoming layout only; outgoing messages never need a sender line.
         val sender: TextView? = view.findViewById(R.id.sender)
         val quote: TextView = view.findViewById(R.id.quote)
         val body: TextView = view.findViewById(R.id.body)
@@ -241,6 +207,7 @@ class MessageAdapter(
         val attachmentChip: TextView = view.findViewById(R.id.attachment_chip)
     }
 
+    // ---- Constants ----
     companion object {
         private const val TYPE_OUT = 1
         private const val TYPE_IN = 2

@@ -9,9 +9,6 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
-    <!-- Voice calls: switching the phone into call mode and between earpiece and speaker, keeping
-         the microphone while NiiX is in the background, turning the screen off at the ear, and
-         ringing over the lock screen. Calls only exist with contacts both sides allowed. -->
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
@@ -20,8 +17,6 @@
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
-    <!-- NiiX never installs apps, its own updates included: if a library ever asks for this, it
-         is taken out, so nothing can install an app and Play Protect has nothing to warn about. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" tools:node="remove" />
 
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" tools:node="remove" />
@@ -41,8 +36,6 @@
         android:usesCleartextTraffic="false"
         android:theme="@style/Theme.Niix.Pink">
 
-        <!-- Reached from the launcher through the aliases below, which are what is exported:
-             other apps can't open the lock screen directly. -->
         <activity
             android:name=".ui.PasscodeActivity"
             android:exported="false"
@@ -178,11 +171,9 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/file_paths" />
         </provider>
-        <!-- Only ever sent by NiiX's own alarm. -->
         <receiver
             android:name=".InactivityCheck"
             android:exported="false" />
-        <!-- Exported so the system can deliver these; only the system can send either. -->
         <receiver
             android:name=".BootReceiver"
             android:exported="true">

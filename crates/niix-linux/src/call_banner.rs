@@ -1,6 +1,3 @@
-//! The call in progress, above the chat list: who, how it's going, the safety code to compare,
-//! and the buttons to answer, decline, mute and hang up. It stays there while the chats are used.
-
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
@@ -14,10 +11,8 @@ use crate::call_audio::LiveAudio;
 use crate::res::{s, sf};
 use crate::ui::{hbox, toast, vbox, wrapping_label};
 
-/// How long how a call ended stays on show.
 const END_SHOWN: Duration = Duration::from_secs(4);
 
-/// The banner.
 pub struct CallBanner {
     engine: NiixEngine,
     panel: gtk::Box,
@@ -31,10 +26,10 @@ pub struct CallBanner {
     end: gtk::Button,
     info: RefCell<Option<CallInfo>>,
     audio: RefCell<Option<LiveAudio>>,
-    /// Changes with every update, so a timer from an earlier one stops.
     generation: Cell<u64>,
 }
 
+// ---- CallBanner ----
 impl CallBanner {
     pub fn new(engine: NiixEngine) -> Rc<Self> {
         let panel = vbox(6);
@@ -116,7 +111,6 @@ impl CallBanner {
         &self.panel
     }
 
-    /// Picks up the call that's ringing.
     pub fn answer(&self) {
         let Some(info) = self.info.borrow().clone() else { return };
         if info.state == CallState::Incoming
@@ -126,14 +120,11 @@ impl CallBanner {
         }
     }
 
-    /// True while a call is ringing here.
     pub fn is_ringing(&self) -> bool {
         self.info.borrow().as_ref().is_some_and(|i| i.state == CallState::Incoming)
     }
 
-    /// Shows the call as it is now.
     pub fn update(self: &Rc<Self>, info: &CallInfo) {
-        // News of another call (one refused as busy, say) doesn't replace the one shown.
         let shown = self.info.borrow().clone();
         if let Some(shown) = &shown
             && shown.id != info.id
@@ -205,7 +196,6 @@ impl CallBanner {
         self.panel.set_visible(true);
     }
 
-    /// The call's length, every second while it lasts.
     fn tick(self: &Rc<Self>, generation: u64, since: Option<i64>) {
         let start = since.unwrap_or_else(|| glib::real_time() / 1000);
         let weak = Rc::downgrade(self);
@@ -229,7 +219,6 @@ impl CallBanner {
         });
     }
 
-    /// Stops the sound, when the chats screen goes.
     pub fn dispose(&self) {
         self.audio.borrow_mut().take();
         self.generation.set(self.generation.get().wrapping_add(1));

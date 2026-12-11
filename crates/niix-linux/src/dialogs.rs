@@ -1,5 +1,3 @@
-//! Questions and the safety number, as dialogs.
-
 use adw::prelude::*;
 use gtk::glib;
 use niix_app::NiixEngine;
@@ -8,7 +6,6 @@ use niix_app::core::store::Id;
 use crate::res::s;
 use crate::ui::{toast, vbox, wrapping_label};
 
-/// Asks for one line of text. None if cancelled.
 pub async fn ask_text(
     parent: &impl IsA<gtk::Widget>,
     heading: &str,
@@ -37,7 +34,6 @@ pub async fn ask_text(
     (answer == "ok").then(|| entry.text().trim().to_owned())
 }
 
-/// Asks for a passphrase, twice when `confirm_twice`. None if cancelled or left empty.
 pub async fn ask_secret(
     parent: &impl IsA<gtk::Widget>,
     heading: &str,
@@ -61,7 +57,6 @@ pub async fn ask_secret(
     dialog.set_response_appearance("ok", adw::ResponseAppearance::Suggested);
     dialog.set_default_response(Some("ok"));
     dialog.set_close_response("cancel");
-    // Enter moves on to the second field, then confirms, as a form would.
     second.set_activates_default(true);
     if confirm_twice {
         first.connect_activate(glib::clone!(
@@ -92,7 +87,6 @@ pub async fn ask_secret(
     Some(a)
 }
 
-/// One of several choices, or None if cancelled.
 pub async fn choose(parent: &impl IsA<gtk::Widget>, heading: &str, body: &str, options: &[String]) -> Option<usize> {
     let dialog = adw::AlertDialog::new(Some(heading), Some(body));
     for (index, label) in options.iter().enumerate() {
@@ -104,15 +98,12 @@ pub async fn choose(parent: &impl IsA<gtk::Widget>, heading: &str, body: &str, o
     answer.strip_prefix('o').and_then(|n| n.parse().ok())
 }
 
-/// The safety number in twelve groups of five, four to a line, as both phones show it.
 pub fn formatted_safety_number(number: &str) -> String {
     let digits: Vec<char> = number.chars().filter(char::is_ascii_digit).collect();
     let groups: Vec<String> = digits.chunks(5).map(|c| c.iter().collect()).collect();
     groups.chunks(4).map(|line| line.join(" ")).collect::<Vec<_>>().join("\n")
 }
 
-/// The safety number with a contact, as digits and as a QR code, with the option to mark them
-/// verified once it's been compared in person.
 pub fn show_safety_number(
     parent: &impl IsA<gtk::Widget>,
     engine: &NiixEngine,
@@ -161,6 +152,7 @@ pub fn show_safety_number(
     dialog.present(Some(parent));
 }
 
+// ---- Tests ----
 #[cfg(test)]
 mod tests {
     #[test]

@@ -1,12 +1,3 @@
-//! The release tool: makes the update key, and signs update notices with it.
-//!
-//! ```text
-//! niix-release keygen <secret-key-file>
-//! niix-release public-key <secret-key-file>
-//! niix-release sign <secret-key-file> <platform> <version> <url> <file> <notes> <notice-out>
-//! niix-release verify <public-key> <notice-file>
-//! ```
-
 use std::io::{Read, Write};
 use std::path::Path;
 use std::process::ExitCode;
@@ -82,7 +73,6 @@ fn run(args: &[String]) -> Result<(), String> {
                 notes: notes.to_owned(),
             };
             let text = notice.sign(&key);
-            // Checked before it goes anywhere: what is published must read back.
             Notice::verify(&text, &key.verifying_key()).map_err(|e| e.to_string())?;
             std::fs::write(out, text).map_err(|e| format!("{out}: {e}"))
         }

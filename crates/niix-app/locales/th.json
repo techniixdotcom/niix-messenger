@@ -124,6 +124,7 @@
  "The contact and the chat are deleted from this computer. If they write again, they show up as someone new.": "ผู้ติดต่อและแชทจะถูกลบออกจากคอมพิวเตอร์เครื่องนี้ ถ้าเขาเขียนมาอีก เขาจะแสดงเป็นคนใหม่",
  "The data folder can't be created: {problem}": "สร้างโฟลเดอร์ข้อมูลไม่ได้: {problem}",
  "The device key can't be saved: {problem}": "บันทึกคีย์อุปกรณ์ไม่ได้: {problem}",
+ "The device key could not be removed.": "ลบคีย์อุปกรณ์ไม่ได้",
  "The device key could not be saved.": "บันทึกคีย์อุปกรณ์ไม่ได้",
  "The device key file is damaged.": "ไฟล์คีย์อุปกรณ์เสียหาย",
  "The device key is missing from the keystore.": "ไม่มีคีย์อุปกรณ์ในที่เก็บคีย์",

@@ -124,6 +124,7 @@
  "The contact and the chat are deleted from this computer. If they write again, they show up as someone new.": "مخاطب و گفتگو از این رایانه حذف می‌شوند. اگر دوباره پیام بدهد، به‌عنوان کسی تازه دیده می‌شود.",
  "The data folder can't be created: {problem}": "پوشهٔ داده ساخته نمی‌شود: {problem}",
  "The device key can't be saved: {problem}": "کلید دستگاه ذخیره نمی‌شود: {problem}",
+ "The device key could not be removed.": "کلید دستگاه حذف نشد.",
  "The device key could not be saved.": "کلید دستگاه ذخیره نشد.",
  "The device key file is damaged.": "پروندهٔ کلید دستگاه آسیب دیده است.",
  "The device key is missing from the keystore.": "کلید دستگاه در انبار کلید نیست.",

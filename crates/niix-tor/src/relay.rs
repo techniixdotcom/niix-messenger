@@ -1,9 +1,3 @@
-//! WebSockets to Nostr relays, over Tor: for offline delivery.
-//!
-//! Each connection goes over a circuit of its own. `wss://` relays are checked against the
-//! Mozilla roots; plain `ws://` is only ever used for an onion service, where Tor already
-//! encrypts the connection end to end. No User-Agent, Origin or cookies are sent.
-
 use std::time::Duration;
 
 use arti_client::config::BoolOrAuto;
@@ -21,21 +15,19 @@ use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 
 use crate::TorTransport;
 
-/// How long reaching a relay may take.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(90);
-/// The largest message taken from a relay. Envelopes are at most 40 KiB; a relay sending more
-/// is not one worth listening to.
 const MAX_MESSAGE: usize = 256 * 1024;
 
-/// A connection that may or may not be wrapped in TLS.
 trait Io: AsyncRead + AsyncWrite + Unpin + Send {}
+
+// ---- T ----
 impl<T: AsyncRead + AsyncWrite + Unpin + Send> Io for T {}
 
-/// A WebSocket to a relay.
 pub struct TorRelay {
     socket: WebSocketStream<Box<dyn Io>>,
 }
 
+// ---- TorRelay ----
 impl RelayConnection for TorRelay {
     async fn send(&mut self, text: String) -> Result<(), TransportError> {
         self.socket.send(Message::Text(text.into())).await.map_err(|_| TransportError::Closed)
@@ -45,7 +37,6 @@ impl RelayConnection for TorRelay {
         loop {
             match self.socket.next().await? {
                 Ok(Message::Text(text)) => return Some(text.as_str().to_owned()),
-                // Pings are answered by the library; anything else isn't the protocol.
                 Ok(Message::Ping(_) | Message::Pong(_) | Message::Frame(_)) => {}
                 Ok(Message::Binary(_) | Message::Close(_)) | Err(_) => return None,
             }
@@ -53,8 +44,8 @@ impl RelayConnection for TorRelay {
     }
 }
 
+// ---- TorTransport ----
 impl TorTransport {
-    /// Opens a WebSocket to a relay, over a circuit of its own.
     pub(crate) async fn open_relay(&self, url: &RelayUrl) -> Result<TorRelay, TransportError> {
         let mut prefs = StreamPrefs::new();
         prefs.set_isolation(IsolationToken::new());
@@ -76,7 +67,6 @@ impl TorTransport {
         } else if url.is_onion() {
             Box::new(stream)
         } else {
-            // Never: relay addresses are checked when parsed. Refused here as well.
             return Err(TransportError::Unreachable);
         };
         let request = url.as_str().into_client_request().map_err(|_| TransportError::Unreachable)?;

@@ -10,12 +10,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import app.niix.niixApp
 
-/**
- * Shows the in-app keyboard in its panel along the bottom of the screen while one of its fields
- * has focus, or leaves the fields to the phone's keyboard if the user chose that. See [usesPhoneKeyboard].
- */
 class NiixKeyboardController(context: Context, private val panel: ViewGroup) {
-
     private val phoneKeyboard = usesPhoneKeyboard(context)
     private var activeField: EditText? = null
 
@@ -34,16 +29,9 @@ class NiixKeyboardController(context: Context, private val panel: ViewGroup) {
         panel.visibility = View.GONE
     }
 
-    /**
-     * Types into [field] with the in-app keyboard, or the phone's if the user chose that. A
-     * [digits] field, a passcode, always gets the in-app number pad: a passcode never passes
-     * through a third-party keyboard, whatever is chosen for everything else.
-     */
     fun attach(field: EditText, digits: Boolean = false) {
         if (phoneKeyboard && !digits) {
             field.showSoftInputOnFocus = true
-            // Asks the keyboard not to learn from or remember what's typed here. Keyboards are
-            // free to ignore it, which is why the in-app keyboard is the default where it can be.
             field.imeOptions = field.imeOptions or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
             return
         }
@@ -69,7 +57,6 @@ class NiixKeyboardController(context: Context, private val panel: ViewGroup) {
                 hide()
             }
         }
-        // A tap on a field that already has focus brings the keyboard back after Done hid it.
         field.setOnClickListener { if (field.hasFocus()) show() }
     }
 
@@ -115,20 +102,14 @@ class NiixKeyboardController(context: Context, private val panel: ViewGroup) {
         if (start != end) {
             field.text.delete(minOf(start, end), maxOf(start, end))
         } else if (start > 0) {
-            // A whole character, not half of one: emoji and some scripts take two UTF-16 units.
             field.text.delete(Character.offsetByCodePoints(field.text, start, -1), start)
         }
     }
 
+    // ---- Constants ----
     companion object {
-
         private var globalActiveField: EditText? = null
 
-        /**
-         * The user's choice if they made one. Otherwise the in-app keyboard wherever it can type
-         * the app's language, and the phone's keyboard where it can't (Chinese, Japanese, Korean,
-         * Thai).
-         */
         fun usesPhoneKeyboard(context: Context): Boolean {
             val default = !NiixKeyboard.supports(context.resources.configuration.locales[0].language)
             return runCatching {
@@ -137,7 +118,6 @@ class NiixKeyboardController(context: Context, private val panel: ViewGroup) {
             }.getOrDefault(default)
         }
 
-        /** Stores the user's choice: true for the phone's keyboard, false for NiiX's own. */
         fun setUsesPhoneKeyboard(context: Context, phone: Boolean) {
             context.niixApp.uiPrefs.edit().putBoolean(KEY_PHONE_KEYBOARD, phone).apply()
         }

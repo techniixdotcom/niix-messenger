@@ -31,23 +31,9 @@ import uniffi.niix_ffi.CallQualityKind
 import uniffi.niix_ffi.CallStatus
 import uniffi.niix_ffi.NiixEvent
 
-/**
- * The call screen: ringing, calling, talking. Opened to place a call ([EXTRA_CONVERSATION]), to
- * pick one up ([CallManager.ACTION_ANSWER]), or just to show the call that's going on.
- *
- * Shown over the lock screen so a call can be answered like any other, but while the phone is
- * locked it doesn't say who is calling: anyone holding the phone would see it.
- */
 class CallActivity : SecureActivity() {
-
-    /**
-     * A call is ringing while NiiX is locked. All this screen knows is that someone the user
-     * allowed calls with is calling; it offers to answer, which goes through the passcode, or to
-     * decline.
-     */
     private fun ringingLocked(): Boolean = !app.isOpen() && app.ringingLocked
 
-    /** Set once this screen has shown a locked ring, so it closes when that ring stops. */
     private var shownLockedRing = false
 
     override val showsWhileLocked: Boolean get() = ringingLocked()
@@ -64,23 +50,18 @@ class CallActivity : SecureActivity() {
     private lateinit var end: MaterialButton
     private lateinit var answer: MaterialButton
 
-    /** The call as last heard, or null if none is going on. */
     private var call: CallDetails? = null
 
-    /** The last state of the call shown, kept after it ends so the ending can be shown. */
     private var shown: CallDetails? = null
     private var shownPeer: Long? = null
     private var timerJob: Job? = null
     private var closeJob: Job? = null
     private var proximityLock: PowerManager.WakeLock? = null
 
-    /** Started with nothing going on and nothing to start: there's nothing to show. */
     private var sawLiveCall = false
 
-    /** A call being placed from here, until it shows up. */
     private var placing = false
 
-    /** What to do once the microphone permission is granted. */
     private var pendingAction: (() -> Unit)? = null
 
     private val micPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -90,12 +71,12 @@ class CallActivity : SecureActivity() {
             action?.invoke()
         } else {
             Toast.makeText(this, R.string.perm_mic_needed, Toast.LENGTH_LONG).show()
-            // A ringing call stays declinable from the screen; one we were about to place is off.
             placing = false
             if (call?.status != CallStatus.INCOMING && !ringingLocked()) finish()
         }
     }
 
+    // ---- Lifecycle ----
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setShowWhenLocked(true)
@@ -116,7 +97,7 @@ class CallActivity : SecureActivity() {
 
         mute.setOnClickListener {
             val current = call ?: return@setOnClickListener
-            core { it.setCallMuted(current.id, !current.muted) }
+            withCore({ it.setCallMuted(current.id, !current.muted) })
         }
         speaker.setOnClickListener {
             CallManager.setSpeaker(this, !CallManager.speaker)
@@ -126,10 +107,10 @@ class CallActivity : SecureActivity() {
             val current = call
             when {
                 ringingLocked() -> {
-                    core { it.declineLockedCall() }
+                    withCore({ it.declineLockedCall() })
                     finish()
                 }
-                current != null -> core { it.endCall(current.id) }
+                current != null -> withCore({ it.endCall(current.id) })
                 else -> finish()
             }
         }
@@ -137,7 +118,7 @@ class CallActivity : SecureActivity() {
             val current = call
             when {
                 ringingLocked() -> answerAfterUnlock()
-                current != null -> withMicrophone { core { it.answerCall(current.id) } }
+                current != null -> withMicrophone { withCore({ it.answerCall(current.id) }) }
             }
         }
 
@@ -146,7 +127,6 @@ class CallActivity : SecureActivity() {
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
-                // What may have changed while this screen was away.
                 refresh()
                 app.events.collect { event ->
                     when (event) {
@@ -155,7 +135,6 @@ class CallActivity : SecureActivity() {
                             if (event.ringing && !app.isOpen()) {
                                 renderLockedRing()
                             } else if (shownLockedRing && !app.isOpen()) {
-                                // The caller gave up, or it was answered on another device.
                                 finish()
                             }
                         }
@@ -166,7 +145,6 @@ class CallActivity : SecureActivity() {
         }
     }
 
-    /** Reads the call going on from the core, for when this screen missed its news. */
     private suspend fun refresh() {
         if (ringingLocked()) {
             renderLockedRing()
@@ -187,20 +165,10 @@ class CallActivity : SecureActivity() {
     private fun onCall(details: CallDetails) {
         val ended = details.status == CallStatus.ENDED
         val current = call
-        // News of another call (one refused as busy, say) doesn't replace the one shown.
         if (current != null && current.id != details.id) return
         call = if (ended) null else details
         if (!ended) placing = false
         render(details)
-    }
-
-    /** Runs [work] on the core off the main thread, showing why if it fails. */
-    private fun core(work: (uniffi.niix_ffi.Niix) -> Unit) {
-        val niix = app.niix ?: return
-        lifecycleScope.launch {
-            val problem = withContext(Dispatchers.IO) { runCatching { work(niix) }.exceptionOrNull() }
-            if (problem != null) toast(getString(R.string.toast_failed, problem.message.orEmpty()))
-        }
     }
 
     private fun renderLockedRing() {
@@ -217,10 +185,6 @@ class CallActivity : SecureActivity() {
         quality.visibility = View.GONE
     }
 
-    /**
-     * Answer, on a locked app: the microphone permission is settled first, then the passcode
-     * screen opens, and the call is picked up as soon as the unlock reveals it.
-     */
     private fun answerAfterUnlock() {
         withMicrophone {
             startActivity(Intent(this, PasscodeActivity::class.java))
@@ -238,7 +202,6 @@ class CallActivity : SecureActivity() {
         val conversation = intent.getLongExtra(EXTRA_CONVERSATION, -1)
         when {
             conversation >= 0 -> {
-                // Consumed, so turning the screen doesn't place the call again.
                 intent.removeExtra(EXTRA_CONVERSATION)
                 placing = true
                 withMicrophone { place(conversation) }
@@ -249,16 +212,12 @@ class CallActivity : SecureActivity() {
                 if (ringingLocked()) {
                     answerAfterUnlock()
                 } else if (current != null && current.status == CallStatus.INCOMING) {
-                    withMicrophone { core { it.answerCall(current.id) } }
+                    withMicrophone { withCore({ it.answerCall(current.id) }) }
                 }
             }
         }
     }
 
-    /**
-     * Places the call. A call already going on (one still ringing, say) is shown instead: there's
-     * one call at a time, and this screen is where it's ended.
-     */
     private fun place(conversation: Long) {
         val niix = app.niix ?: return
         lifecycleScope.launch {
@@ -338,10 +297,6 @@ class CallActivity : SecureActivity() {
         updateProximity(talking, CallManager.speaker)
     }
 
-    /**
-     * Says when the other side's audio is arriving late or not at all. Over Tor that's the circuit,
-     * not the call, and without saying so a slow moment just looks like NiiX misbehaving.
-     */
     private fun showQuality(state: CallDetails) {
         val text = when {
             state.status != CallStatus.CONNECTED -> null
@@ -372,7 +327,6 @@ class CallActivity : SecureActivity() {
         avatar.text = state.name.trim().firstOrNull()?.uppercase() ?: "?"
     }
 
-    /** Screen off when the phone is held to the ear, as on any call; not on speaker. */
     @Suppress("WakelockTimeout")
     private fun updateProximity(talking: Boolean, onSpeaker: Boolean) {
         val want = talking && !onSpeaker
@@ -422,19 +376,17 @@ class CallActivity : SecureActivity() {
     override fun onResume() {
         super.onResume()
         if (isFinishing) return
-        // The phone may have been unlocked since: the name can be shown now.
         shownPeer = null
         shown?.let { showPeer(it) }
     }
 
     override fun onDestroy() {
-        timerJob?.cancel()
         updateProximity(talking = false, onSpeaker = false)
         super.onDestroy()
     }
 
+    // ---- Constants ----
     companion object {
-        /** A chat whose contact to call. */
         const val EXTRA_CONVERSATION = "conversation"
 
         private const val ENDED_SHOWN_MILLIS = 1_800L

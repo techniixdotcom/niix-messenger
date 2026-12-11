@@ -1,69 +1,46 @@
-//! Making voice messages: sound from the microphone, warped against being located by its
-//! background (see [`crate::warp`]), encoded to Opus and put in an Ogg file, all in memory.
-//!
-//! Every NiiX makes its voice messages here, so they are warped the same way on every device
-//! and come out in the one format every NiiX plays.
-
 use opus::{Application, Bitrate, Channels, Encoder};
 
 use crate::engine::MAX_VOICE_MS;
 use crate::random;
 use crate::warp::{self, Warper};
 
-/// Samples a second, as encoded.
 pub const SAMPLE_RATE: u32 = 48_000;
-/// Samples in one 20 ms frame.
 const FRAME: usize = 960;
-/// Opus at this many bits a second: clear speech, about 180 KB a minute.
 const BITRATE: i32 = 24_000;
-/// More than an Opus frame at [`BITRATE`] ever takes.
 const MAX_PACKET: usize = 1_500;
-/// Packets put in one Ogg page: about a second's worth.
 const PACKETS_PER_PAGE: usize = 50;
 
-/// What can go wrong making a voice message.
 #[derive(Debug, thiserror::Error)]
 pub enum VoiceError {
-    /// The operating system couldn't supply randomness.
     #[error(transparent)]
     Random(#[from] random::RandomError),
-    /// The codec refused.
     #[error("sound: {0}")]
     Codec(#[from] opus::Error),
-    /// Nothing was recorded.
     #[error("nothing was recorded")]
     Empty,
 }
 
-/// A finished voice message.
 #[derive(Debug, Clone)]
 pub struct VoiceClip {
-    /// Ogg Opus, ready to send as `audio/ogg`.
     pub ogg: Vec<u8>,
-    /// How long it plays, in milliseconds.
     pub duration_ms: u32,
 }
 
-/// A voice message being recorded. Give it mono 16-bit sound as it arrives, at the rate it was
-/// created with; it keeps only the encoded result. Dropping it forgets everything.
 pub struct VoiceRecorder {
     warper: Warper,
     encoder: Encoder,
     frame: Vec<i16>,
     ogg: Ogg,
-    /// Packets not yet put in a page.
     packets: Vec<Vec<u8>>,
-    /// Samples of real sound encoded so far, warped.
     sound: u64,
-    /// Samples encoded in all, padding included.
     encoded: u64,
     pre_skip: u16,
     full: bool,
     heard: bool,
 }
 
+// ---- VoiceRecorder ----
 impl VoiceRecorder {
-    /// Ready to record sound arriving at `input_rate` samples a second.
     pub fn new(input_rate: u32) -> Result<Self, VoiceError> {
         let mut encoder = Encoder::new(SAMPLE_RATE, Channels::Mono, Application::Voip)?;
         encoder.set_bitrate(Bitrate::Bits(BITRATE))?;
@@ -86,8 +63,6 @@ impl VoiceRecorder {
         })
     }
 
-    /// Adds sound. Returns false once the message has reached the longest a voice message may
-    /// be: anything more is ignored, and it should be finished.
     pub fn push(&mut self, samples: &[i16]) -> Result<bool, VoiceError> {
         if self.full {
             return Ok(false);
@@ -98,7 +73,6 @@ impl VoiceRecorder {
         Ok(!self.full)
     }
 
-    /// The length recorded so far, in milliseconds.
     pub fn duration_ms(&self) -> u32 {
         u32::try_from(self.sound.saturating_mul(1000).checked_div(u64::from(SAMPLE_RATE)).unwrap_or(0))
             .unwrap_or(u32::MAX)
@@ -138,7 +112,6 @@ impl VoiceRecorder {
         Ok(())
     }
 
-    /// Ends the recording and returns the voice message.
     pub fn finish(mut self) -> Result<VoiceClip, VoiceError> {
         if !self.heard {
             return Err(VoiceError::Empty);
@@ -148,14 +121,12 @@ impl VoiceRecorder {
         if !self.frame.is_empty() {
             self.encode_frame()?;
         }
-        // The encoder holds back a little sound; silence pushes the last of the real sound out.
         let wanted = self.sound.saturating_add(u64::from(self.pre_skip));
         while self.encoded < wanted {
             self.frame.clear();
             self.encode_frame()?;
         }
         let packets = std::mem::take(&mut self.packets);
-        // The last page says where the sound ends, so the padding isn't played.
         self.ogg.page(&packets, wanted, FLAG_LAST);
         Ok(VoiceClip { ogg: std::mem::take(&mut self.ogg.bytes), duration_ms: self.duration_ms().max(1) })
     }
@@ -186,7 +157,6 @@ fn opus_head(pre_skip: u16) -> Vec<u8> {
     head
 }
 
-/// Names no encoder version, no device and no date: only what every NiiX writes.
 fn opus_tags() -> Vec<u8> {
     let vendor = b"NiiX";
     let mut tags = Vec::with_capacity(20);
@@ -197,20 +167,18 @@ fn opus_tags() -> Vec<u8> {
     tags
 }
 
-/// Writes Ogg pages, one logical stream.
 struct Ogg {
     serial: u32,
     sequence: u32,
     bytes: Vec<u8>,
 }
 
+// ---- Ogg ----
 impl Ogg {
     fn new(serial: u32) -> Self {
         Self { serial, sequence: 0, bytes: Vec::new() }
     }
 
-    /// Writes `packets` as pages ending at `granule`. A page holds at most 255 segments, so
-    /// more packets than fit go on further pages, the last of which carries `granule`.
     fn page(&mut self, packets: &[Vec<u8>], granule: u64, flags: u8) {
         let mut start = 0usize;
         loop {
@@ -225,7 +193,6 @@ impl Ogg {
                 end = end.saturating_add(1);
             }
             let last = end >= packets.len();
-            // A packet too big for one page never happens at these sizes; it would be cut.
             let chunk = packets.get(start..end.max(start)).unwrap_or_default();
             let page_flags = if last { flags } else { flags & FLAG_FIRST };
             let page_granule = if last { granule } else { u64::MAX };
@@ -270,7 +237,6 @@ impl Ogg {
     }
 }
 
-/// Ogg's checksum: CRC-32 with polynomial 0x04C11DB7, not reflected, starting at zero.
 fn crc32(data: &[u8]) -> u32 {
     let mut crc = 0u32;
     for &byte in data {
@@ -282,6 +248,7 @@ fn crc32(data: &[u8]) -> u32 {
     crc
 }
 
+// ---- Tests ----
 #[cfg(test)]
 mod tests {
     #![allow(
@@ -302,7 +269,6 @@ mod tests {
         complete: bool,
     }
 
-    /// Reads pages back, checking every checksum.
     fn pages(mut data: &[u8]) -> Vec<Page> {
         let mut out = Vec::new();
         while !data.is_empty() {
@@ -338,14 +304,12 @@ mod tests {
 
     #[test]
     fn checksum_matches_the_ogg_reference() {
-        // The checksum of "123456789" under Ogg's CRC parameters.
         assert_eq!(crc32(b"123456789"), 0x89A1_897F);
     }
 
     #[test]
     fn records_a_playable_ogg_opus_file() {
         let mut recorder = VoiceRecorder::new(48_000).unwrap();
-        // Syllables: a quarter second of voice, then a short gap, as in speech.
         let tone: Vec<i16> = (0..48_000 * 3)
             .map(|n| {
                 let voiced = n % 12_000 < 8_000;
@@ -357,7 +321,6 @@ mod tests {
             assert!(recorder.push(chunk).unwrap());
         }
         let clip = recorder.finish().unwrap();
-        // About three seconds, give or take the warping's drift.
         assert!((2_800..=3_200).contains(&clip.duration_ms), "{}", clip.duration_ms);
 
         let pages = pages(&clip.ogg);

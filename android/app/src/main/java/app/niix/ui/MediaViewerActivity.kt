@@ -10,9 +10,9 @@ import app.niix.R
 import java.io.File
 
 class MediaViewerActivity : SecureActivity() {
-
     private var mediaPath: String? = null
 
+    // ---- Lifecycle ----
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_media_viewer)
@@ -44,6 +44,7 @@ class MediaViewerActivity : SecureActivity() {
         super.onDestroy()
     }
 
+    // ---- Constants ----
     companion object {
         const val EXTRA_PATH = "path"
         const val EXTRA_MIME = "mime"

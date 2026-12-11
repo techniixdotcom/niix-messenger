@@ -1,10 +1,3 @@
-//! Taking a photo or recording a video to send, with GStreamer.
-//!
-//! In the Flatpak the camera comes through the camera portal, which asks the user and hands over
-//! a PipeWire connection that only shows cameras. Outside it, a V4L2 device or PipeWire is used
-//! directly. A photo never touches the disk. A video is written to a private folder only while
-//! it is being recorded and sent, and is deleted after.
-
 use std::cell::{Cell, RefCell};
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::path::PathBuf;
@@ -18,32 +11,24 @@ use gtk::{gdk, glib};
 use niix_app::core::warp::{self, Warper};
 use niix_app::i18n::{tr, trf};
 
-/// The sound of a video, in samples a second.
 const SOUND_RATE: u32 = 48_000;
 
 use crate::chat_page::Outgoing;
 use crate::ui::toast;
 
-/// Where a photo or video goes once taken: the file, its name and its type.
 pub type Send = Rc<dyn Fn(Outgoing, String, String)>;
 
-/// The longest video, after which recording stops by itself.
 const MAX_VIDEO: Duration = Duration::from_secs(5 * 60);
-/// How often the preview is redrawn.
 const FRAME_EVERY: Duration = Duration::from_millis(66);
-/// How long a finished recording may take to be written out.
 const FINISH_WITHIN: gst::ClockTime = gst::ClockTime::from_seconds(10);
 
-/// Where the camera comes from.
 enum Source {
-    /// The portal's PipeWire connection, kept open while it is used.
     Portal(OwnedFd),
-    /// A V4L2 device.
     Device,
-    /// PipeWire's own choice of camera.
     PipeWire,
 }
 
+// ---- Source ----
 impl Source {
     fn element(&self) -> String {
         match self {
@@ -58,12 +43,10 @@ fn has(element: &str) -> bool {
     gst::ElementFactory::find(element).is_some()
 }
 
-/// True if a recording can be encoded here: VP8 and Opus in WebM.
 fn can_record() -> bool {
     ["vp8enc", "webmmux", "filesink"].into_iter().all(has)
 }
 
-/// Finds a camera. Asks the portal in the Flatpak, so the user is asked first.
 async fn find_source() -> Result<Source, String> {
     gst::init().map_err(|e| e.to_string())?;
     if crate::updates::in_flatpak() {
@@ -88,12 +71,10 @@ async fn find_source() -> Result<Source, String> {
     }
 }
 
-/// The private folder recordings are written to while they are made and sent.
 pub fn capture_dir() -> PathBuf {
     crate::util::data_dir().join("capture")
 }
 
-/// Deletes recordings left behind if NiiX stopped while one was being sent.
 pub fn clear_leftovers() {
     let _ = std::fs::remove_dir_all(capture_dir());
 }
@@ -111,7 +92,6 @@ fn new_capture_path() -> Result<PathBuf, String> {
     Ok(dir.join(format!("{name}.webm")))
 }
 
-/// What the camera window is doing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Mode {
     Preview,
@@ -135,15 +115,10 @@ struct Camera {
     started: Cell<i64>,
 }
 
-/// The preview branch: frames as RGBA, at most 1280 pixels a side, the newest only.
 const PREVIEW: &str = "videoconvert ! videoscale ! video/x-raw,width=[16,1280],height=[16,1280],pixel-aspect-ratio=1/1 ! videoconvert ! video/x-raw,format=RGBA ! appsink name=preview max-buffers=1 drop=true sync=false";
 
-/// Joins the microphone to the recording through NiiX's warping (see `niix_app::core::warp`):
-/// sound comes in at `mic`, is warped, and goes on from `warped` with timestamps that follow
-/// the microphone's, so it stays with the picture to within a tenth of a second or so.
 fn warp_sound(pipeline: &gst::Pipeline) -> Result<(), String> {
     let (Some(mic), Some(warped)) = (pipeline.by_name("mic"), pipeline.by_name("warped")) else {
-        // No microphone branch: a silent video.
         return Ok(());
     };
     let mic = mic.downcast::<gst_app::AppSink>().map_err(|_| tr("The camera could not be started."))?;
@@ -189,13 +164,12 @@ fn warp_sound(pipeline: &gst::Pipeline) -> Result<(), String> {
     Ok(())
 }
 
+// ---- Camera ----
 impl Camera {
     fn start(self: &Rc<Self>, mode: Mode) -> Result<(), String> {
         self.stop_pipeline();
         let description = match mode {
             Mode::Recording => {
-                // The sound goes out to NiiX and back in warped (see `warp_sound`), so a video's
-                // background is as hard to locate by as a voice message's.
                 let audio = if has("autoaudiosrc") && has("opusenc") {
                     " autoaudiosrc ! queue ! audioconvert ! audioresample \
                      ! audio/x-raw,format=S16LE,layout=interleaved,channels=1,rate=48000 \
@@ -266,7 +240,6 @@ impl Camera {
         }
     }
 
-    /// Shows the newest frame, and the recording's length.
     fn tick(self: &Rc<Self>) {
         let sample = self.preview.borrow().as_ref().and_then(|sink| sink.try_pull_sample(gst::ClockTime::ZERO));
         if let Some(pixbuf) = sample.as_ref().and_then(frame_of) {
@@ -337,13 +310,11 @@ impl Camera {
         }
     }
 
-    /// Ends the recording, lets the file be written out, and sends it.
     fn finish_recording(self: &Rc<Self>) {
         let Some(pipeline) = self.pipeline.borrow().clone() else { return };
         self.mode.set(Mode::Finishing);
         self.show_mode();
         self.status.set_label(&tr("Finishing…"));
-        // Held until the file is written and sent, even if the window is closed meanwhile.
         let camera = Rc::clone(self);
         glib::spawn_future_local(async move {
             let written = gtk::gio::spawn_blocking(move || {
@@ -402,7 +373,6 @@ impl Drop for Camera {
     }
 }
 
-/// A frame from the preview branch as a picture.
 fn frame_of(sample: &gst::Sample) -> Option<Pixbuf> {
     let caps = sample.caps()?;
     let structure = caps.structure(0)?;
@@ -416,7 +386,6 @@ fn frame_of(sample: &gst::Sample) -> Option<Pixbuf> {
     Some(Pixbuf::from_bytes(&glib::Bytes::from(bytes), Colorspace::Rgb, true, 8, width, height, stride))
 }
 
-/// Opens the camera over `parent`; what is taken goes to `send`.
 pub fn open(parent: &impl IsA<gtk::Widget>, send: Send) {
     let parent: gtk::Widget = parent.clone().upcast();
     glib::spawn_future_local(async move {
@@ -434,7 +403,6 @@ fn show(parent: &gtk::Widget, send: Send, source: Source) {
         .vexpand(true)
         .hexpand(true)
         .build();
-    picture.add_css_class("camera");
     let status = gtk::Label::new(None);
     status.add_css_class("numeric");
     let shoot = gtk::Button::builder()
@@ -507,7 +475,6 @@ fn show(parent: &gtk::Widget, send: Send, source: Source) {
         if let Some(timer) = timer.borrow_mut().take() {
             timer.remove();
         }
-        // While finishing, the recording keeps its own reference and is sent when written.
         if let Some(camera) = held.borrow_mut().take()
             && camera.mode.get() != Mode::Finishing
         {

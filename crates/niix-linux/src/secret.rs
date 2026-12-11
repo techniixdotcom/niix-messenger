@@ -1,14 +1,3 @@
-//! The device secret: 32 random bytes that tie the data on disk to this computer's keyring.
-//!
-//! It lives in the desktop keyring (GNOME Keyring, KWallet; inside a Flatpak, through the Secret
-//! portal), which the user's login unlocks. Where there is no keyring at all, it falls back to a
-//! file beside the data, readable only by the user; the data is then protected by the passcode
-//! alone, and Settings says so.
-//!
-//! Whichever was used first is used for good: if the secret was put in the keyring and the
-//! keyring later can't be reached, NiiX says so rather than quietly making a new secret, which
-//! would look exactly like a wrong passcode.
-
 use std::collections::HashMap;
 use std::io::Write;
 use std::path::Path;
@@ -19,7 +8,6 @@ const FILE: &str = "device.key";
 const LABEL: &str = "NiiX device secret";
 const ATTRIBUTE: (&str, &str) = ("application", "app.niix.NiiX");
 
-/// The device secret, made on first use.
 pub fn device_secret(dir: &Path) -> Result<[u8; 32], String> {
     std::fs::create_dir_all(dir)
         .map_err(|e| trf("The data folder can't be created: {problem}", &[("problem", &e.to_string())]))?;
@@ -32,7 +20,6 @@ pub fn device_secret(dir: &Path) -> Result<[u8; 32], String> {
         if std::env::var_os("NIIX_NO_KEYRING").is_some() { Err("disabled".to_owned()) } else { from_keyring(!set_up) };
     match keyring {
         Ok(Some(secret)) => Ok(secret),
-        // The keyring works but has no secret, and there is data that needs one.
         Ok(None) => Err(tr("NiiX's key is missing from your keyring, so its data can't be opened.")),
         Err(_) if set_up => {
             Err(tr("Your keyring can't be reached, and NiiX's key is in it. Unlock the keyring and start NiiX again."))
@@ -58,12 +45,10 @@ pub fn device_secret(dir: &Path) -> Result<[u8; 32], String> {
     }
 }
 
-/// True if the secret is in a file rather than the keyring.
 pub fn in_file(dir: &Path) -> bool {
     dir.join(FILE).exists()
 }
 
-/// Reads the secret from the keyring, making it there if `create` and it isn't there yet.
 fn from_keyring(create: bool) -> Result<Option<[u8; 32]>, String> {
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?;
     runtime.block_on(async {
